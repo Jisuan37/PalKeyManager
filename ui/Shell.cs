@@ -136,7 +136,7 @@ internal sealed partial class Shell {
         Btn("Refresh").Content=L("refresh");Btn("Restore").Content=L("all");
         Btn("KM").Content=L("keyboard");Btn("GP").Content=L("gamepad");
         Btn("Cancel").Content=L("cancel");Btn("Apply").Content=L("apply");
-        Text("Subtitle").Text=T("按键管理    /    Steam · 本地配置","Key bindings    /    Steam · Local settings")+"    0.4.1";
+        Text("Subtitle").Text=T("按键管理    /    Steam · 本地配置","Key bindings    /    Steam · Local settings")+"    0.5.0";
         Text("SearchHint").Text=T("搜索功能、模组或按键","Search actions, mods, keys");
         AutomationProperties.SetName(Box("Search"),Text("SearchHint").Text);
         AutomationProperties.SetName(Combo("Filter"),L("choose"));

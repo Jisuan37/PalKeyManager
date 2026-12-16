@@ -1,6 +1,10 @@
 # The test executable uses the input implementation and Lua VM from the pinned SDK.
 include(key_subset.cmake)
 include(lua.cmake)
+# Parse the production entry and guarded engine fixture with the same Lua VM
+# before packaging. Neither may try to access a game outside its own context.
+add_test(NAME native_entry_guard COMMAND logic "${PROJECT_SOURCE_DIR}/package/Scripts/main.lua")
+add_test(NAME native_fixture_guard COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/native-page.lua")
 add_executable(direct_test direct.cpp)
 target_include_directories(direct_test PRIVATE "${gen}" "../src")
 target_link_libraries(direct_test PRIVATE LuaRaw bcrypt)

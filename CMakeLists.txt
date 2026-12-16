@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(PalKeyManager VERSION 0.4.1 LANGUAGES CXX C)
+project(PalKeyManager VERSION 0.5.0 LANGUAGES CXX C)
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_BUILD_TYPE STREQUAL "Release")
   message(FATAL_ERROR "Use x64 MSVC Release")
 endif()

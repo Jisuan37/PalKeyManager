@@ -1,6 +1,6 @@
 local menuPath="/Game/Pal/Blueprint/UI/UserInterface/MainMenu/Option/WBP_OptionSettings.WBP_OptionSettings_C"
 local base="/Game/Pal/Blueprint/UI/System/Style/WBP_PalCommonButtonBase.WBP_PalCommonButtonBase_C"
--- Only the PKM-owned canvas and menu entry are edited. All native key rows
+-- Bindings and native actions are read-only here. Existing key rows
 -- are read on the game thread. No key configuration setter or apply hook.
 local submit,poll,sample=PKM_Request,PKM_Poll,PKM_Sample
 if type(submit)~="function" or type(poll)~="function" then return end
@@ -17,7 +17,8 @@ end
 local function label(b,lang)
     b.BP_PalTextBlock_Name:SetText(FText(lang=="en" and "Key Manager" or "按键管理"))
 end
-local screen,button,ui
+local screen,button,ui,draft
+local session=0
 local function T(c,e) return ui.lang=="en" and e or c end
 local function split(s)
     local fields={}
@@ -28,12 +29,13 @@ local function limit(s,n)
     local p=utf8.offset(s,n+1)
     return p and s:sub(1,p-1).."…" or s
 end
-local keys,vk,display,unreal={},{},{},{}
+local keys,vk,display,unreal,keyName={},{},{},{},{}
 local function key(i,id,caption,ue)
     keys[#keys+1]=id
     vk[i]=id
     display[id]=caption or id
     unreal[ue or id]=id
+    keyName[id]=ue or id
 end
 for i=65,90 do key(i,string.char(i)) end
 local digits={"Zero","One","Two","Three","Four","Five","Six","Seven","Eight","Nine"}
@@ -71,6 +73,7 @@ local function originalRows(rows)
         local id=k.KeyName:ToString()
         if id=="None" then return "" end
         local mapped=unreal[id] or id
+        keyName[mapped]=id
         pcall(function()
             local s=library:Key_GetDisplayName(k,false):ToString()
             if s~="" then display[mapped]=s end
@@ -108,7 +111,7 @@ end
 local function title(r) return r.alias~="" and r.alias or r[5] end
 local function planned(r) return r.target=="=" and r[7] or r.target end
 local function clashes()
-    local all,plain={},{}
+    local all,polling={},{}
     local function check(r,k)
         if not k or k=="" or k=="OFF" or k=="?" then return end
         local bucket=r[4].."/"..k
@@ -116,12 +119,19 @@ local function clashes()
         local function flag(b)
             if b and b~=r then b.risk=b.risk or r;r.risk=r.risk or b end
         end
-        flag(all[bucket]);all[bucket]=r
-        local list=plain[base] or {}
-        for _,b in ipairs(list) do if b[1]=="Palium" or r[1]=="Palium" then flag(b) end end
-        list[#list+1]=r;plain[base]=list
+        flag(all[bucket])
+        all[bucket]=r
+        -- Palium can also fire on a modified chord with the same base key.
+        flag(polling[base])
     end
-    for _,r in ipairs(ui.rows) do r.risk=nil end
+    for _,r in ipairs(ui.rows) do
+        r.risk=nil
+        if r[1]=="Palium" then
+            for _,key in ipairs({planned(r),r.alt}) do
+                polling[r[4].."/"..(key:match("[^+]+$") or key)]=r
+            end
+        end
+    end
     for _,r in ipairs(ui.rows) do check(r,planned(r));check(r,r.alt) end
 end
 local function import(data,saved)
@@ -140,6 +150,10 @@ local function import(data,saved)
         end
     end
     if not header then return false end
+    local n=#rows
+    local success=pcall(originalRows,rows)
+    if not success then while #rows>n do table.remove(rows) end end
+    for i=n+1,#rows do byId[rows[i].uid]=rows[i] end
     if not saved then
         for _,r in ipairs(ui.rows) do
             if dirty(r) or ui.edit and ui.edit.row==r then
@@ -150,174 +164,140 @@ local function import(data,saved)
         end
         if ui.edit then ui.edit.row=byId[ui.edit.row.uid] end
     end
-    local n=#rows
-    local success=pcall(originalRows,rows)
-    if not success then while #rows>n do table.remove(rows) end end
     ui.rows,ui.revision,ui.language,ui.invalid=rows,header[2],header[3],header[4]=="invalid"
     note("native rows="..n.." game="..(#rows-n).." "..header[3])
     return true
 end
 
 
--- A fixed design surface inside a ScaleBox keeps the footer and the three
--- columns available at narrow resolutions. Pool only the current page.
-local navy={R=0.006,G=0.022,B=0.057,A=1}
-local dark={R=0.012,G=0.054,B=0.108,A=1}
-local blue={R=0.022,G=0.136,B=0.248,A=1}
-local accent={R=0.006,G=0.27,B=0.425,A=1}
-local hot={R=0.025,G=0.42,B=0.61,A=1}
-local warn={R=0.36,G=0.094,B=0.045,A=1}
-local draw,close,query,back,ask,edit,stage
+-- Borrow the authored key tab and its outer scroll list. The manager owns
+-- just one additional child of the key page. Never bind a game action.
+local close,query,back,ask,edit,stage,redraw,draw
+local function class(w) return w:GetClass():GetFName():ToString() end
 local function widget(kind)
-    local o=StaticConstructObject(object("UMG."..kind),screen.WidgetTree)
-    assert(ok(o),kind)
-    return o
+    local c=type(kind)=="string" and object("UMG."..kind) or kind:GetClass()
+    local w=StaticConstructObject(c,screen.WidgetTree)
+    assert(ok(w),"widget")
+    return w
 end
-local function place(slot,x,y,w,h)
-    slot:SetPosition({X=x,Y=y})
-    slot:SetSize({X=w,Y=h})
+local function create(template)
+    local cls
+    if type(template)=="string" then
+        cls=StaticFindObject("/Game/Pal/Blueprint/UI/UserInterface/Common/"..template.."."..template.."_C")
+    else cls=template:GetClass() end
+    assert(ok(cls),"missing native class")
+    local w=ui.lib:Create(screen,cls,ui.pc)
+    assert(ok(w),"blueprint")
+    return w
 end
+local function add(parent,w,ref)
+    local s=parent:AddChild(w)
+    assert(ok(s) and same(w:GetParent(),parent),"slot")
+    if ref then
+        local src=ref.Slot
+        assert(class(s)==class(src),"unexpected layout")
+        s:SetPadding(src.Padding)
+        s:SetHorizontalAlignment(src.HorizontalAlignment)
+        s:SetVerticalAlignment(src.VerticalAlignment)
+        if class(s)~="ScrollBoxSlot" then s:SetSize(src.Size) end
+    end
+    return s
+end
+local keyMenu="BndEvt__WBP_OptionSettings_WBP_OptionSettings_MenuButton_Key_K2Node_ComponentBoundEvent_4_OnClicked__DelegateSignature"
 local function mount()
-    local canvas=button:GetParent():GetParent():GetParent():GetParent()
-    assert(ok(canvas) and canvas:GetClass():GetFName():ToString()=="CanvasPanel","parent")
-    local panel=widget("Border")
-    ui.panel=panel
-    local slot=canvas:AddChildToCanvas(panel)
-    slot:SetAnchors({Minimum={X=0,Y=0},Maximum={X=1,Y=1}})
-    slot:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
-    slot:SetZOrder(185)
-    panel:SetBrushColor(navy)
-    local scale=widget("ScaleBox")
-    panel:AddChild(scale)
-    local size=widget("SizeBox")
-    size:SetWidthOverride(1600);size:SetHeightOverride(900)
-    scale:AddChild(size)
-    ui.canvas=widget("CanvasPanel")
-    size:AddChild(ui.canvas)
+    local k=screen.KeySettings
     ui.pc=screen:GetOwningPlayer()
     ui.lib=object("UMG.Default__WidgetBlueprintLibrary")
-    ui.type=button.WBP_PalInvisibleButton:GetClass()
-    ui.pool={}
-end
-local function remember()
-    if not ui then return end
-    if ui.field and ok(ui.field.obj) then
-        local s=ui.field.obj:GetText():ToString()
-        if ui.field.key=="alias" and ui.edit then ui.edit.alias=s
-        elseif ui.field.key=="search" then ui.search=s end
+    ui.keys=k
+    ui.scroll=screen.WBP_PalCommonScrollList.ScrollBox_0
+    ui.template=k.VerticalBox_KM_Action:GetChildAt(0)
+    ui.heading=k.VerticalBox_KM:GetChildAt(0)
+    local inner=k.VerticalBox_KM:GetParent()
+    assert(same(k:GetParent(),ui.scroll) and same(k.VerticalBox_GP:GetParent(),inner)
+        and class(ui.template)=="WBP_OptionSettings_ListContent_C" and class(inner)=="ScrollBox","key layout")
+    ui.previousOffset=k:IsVisible() and ui.scroll:GetScrollOffset() or 0
+    if not k:IsVisible() then
+        ui.opening=12
+        screen[keyMenu](screen)
     end
-    for _,cell in ipairs(ui.pool) do
-        if cell.live and cell.hit and cell.hit:HasUserFocus(ui.pc) then ui.focus=cell.id end
+    ui.panel=widget("VerticalBox")
+    add(inner,ui.panel,k.VerticalBox_KM)
+    ui.views={}
+    ui.offset=ui.offset or {}
+    ui.filters=ui.filters or {}
+    ui.searchTemplate=StaticFindObject("/Game/Pal/Blueprint/UI/UserInterface/Title/WBP_Title_WorldSelect.WBP_Title_WorldSelect_C:WidgetTree.PalEditableTextBox_Search")
+    ui.rowHeight=ui.template.CanvasPanel_0.Slot:GetSize().Y
+    ui.rowPad=ui.template.Slot.Padding
+    ui.keyWidth=ui.template.WBP_OptionSettings_ListContentButton.WidgetTree.RootWidget:GetChildAt(0).Slot:GetSize().X
+    ui.device=k.Current==1 and "GP" or "KM"
+    ui.key=ui.filters[ui.device]
+    -- The key tab's own ScrollBox follows focus but has zero scroll range.
+    -- Use its setting on the actual scrolling ancestor for this view only.
+    if ui.scroll.ScrollWhenFocusChanges==0 and inner.ScrollWhenFocusChanges==1 then
+        ui.follow=inner.ScrollWhenFocusChanges
+        ui.destination=ui.scroll.NavigationDestination
+        ui.scroll:SetNavigationDestination(0)
+        ui.scroll:SetScrollWhenFocusChanges(ui.follow)
     end
+    k.VerticalBox_KM:SetVisibility(1)
+    k.VerticalBox_GP:SetVisibility(1)
 end
-local function field(id,x,y,w,h,s)
-    local f=ui.field
-    if not f then
-        f={obj=widget("EditableTextBox")}
-        ui.field=f
-        f.slot=ui.canvas:AddChildToCanvas(f.obj)
+close=function(switching)
+    local u=ui
+    ui=nil
+    draft=nil
+    if not u then return end
+    if ok(u.scroll) then
+        if switching and u.revision and u.busy~="saving" then
+            if u.view and not u.view.temporary then u.offset[u.view.id]=u.scroll:GetScrollOffset() end
+            -- Keep data only for this settings session. Import rechecks each
+            -- edited source and its saved state before the next apply.
+            u.filters[u.device]=u.key
+            draft={rows=u.rows,collapsed=u.collapsed,search=u.search,risks=u.risks,
+                filters=u.filters,offset=u.offset,focus=u.focus}
+        end
+        if u.follow and u.scroll.ScrollWhenFocusChanges==u.follow then
+            u.scroll:SetScrollWhenFocusChanges(0)
+            if u.scroll.NavigationDestination==0 then u.scroll:SetNavigationDestination(u.destination) end
+        end
+    end
+    if ok(u.panel) then pcall(function() u.panel:RemoveFromParent() end) end
+    if ok(u.keys) then
         pcall(function()
-            local font=button.BP_PalTextBlock_Name.Font
-            f.obj:SetFont(font)
+            local k=u.keys
+            k.VerticalBox_KM:SetVisibility(k.Current==0 and 4 or 1)
+            k.VerticalBox_GP:SetVisibility(k.Current==1 and 4 or 1)
+            if not switching and k:IsVisible() then
+                u.scroll:SetScrollOffset(u.previousOffset)
+                button.WBP_PalInvisibleButton:SetUserFocus(u.pc)
+            end
         end)
     end
-    place(f.slot,x,y,w,h)
-    f.obj:SetVisibility(0)
-    if f.key~=id or f.obj:GetText():ToString()~=s then f.obj:SetText(FText(s)) end
-    f.key=id;f.live=true
-end
-local function cell(id,x,y,w,h,text,action,color,points)
-    ui.count=ui.count+1
-    local c=ui.pool[ui.count]
-    if not c then
-        c={bg=widget("Border"),label=widget("TextBlock")}
-        ui.pool[ui.count]=c
-        c.slot=ui.canvas:AddChildToCanvas(c.bg)
-        c.bg:AddChild(c.label)
-        c.label:SetFont(button.BP_PalTextBlock_Name.Font)
-        c.label:SetJustification(1)
-        c.label:SetAutoWrapText(false)
-        c.bg:SetHorizontalAlignment(0)
-        c.bg:SetVerticalAlignment(2)
-    end
-    c.action,c.id,c.live,c.color=action,id,true,color or (action and blue or dark)
-    place(c.slot,x,y,w-4,h-4)
-    c.bg:SetVisibility(3)
-    c.bg:SetBrushColor(c.color)
-    c.label.Font.Size=points or 20
-    c.label:SetFont(c.label.Font)
-    -- Measure the actual localized glyphs. Slate's automatic wrapping can
-    -- otherwise put a second line below the fixed-height click target.
-    c.label:SetText(FText(text))
-    c.label:ForceLayoutPrepass()
-    local width=c.label:GetDesiredSize().X
-    if width>w-20 then
-        local point=math.max(15,math.floor((points or 20)*(w-20)/width))
-        c.label.Font.Size=point
-        c.label:SetFont(c.label.Font)
-        c.label:ForceLayoutPrepass()
-        width=c.label:GetDesiredSize().X
-        if width>w-20 then
-            local n=math.max(1,math.floor(utf8.len(text)*(w-28)/width)-1)
-            c.label:SetText(FText(limit(text,n)))
-        end
-    end
-    if action then
-        if not c.hit then
-            c.hit=ui.lib:Create(screen,ui.type,ui.pc)
-            c.hitSlot=ui.canvas:AddChildToCanvas(c.hit)
-        end
-        place(c.hitSlot,x,y,w-4,h-4)
-        c.hit:SetVisibility(0)
-        ui.actions[c.hit:GetAddress()]=c
-        if ui.focus==id then ui.focusCell=c end
-        if not ui.first then ui.first=c end
-    elseif c.hit then c.hit:SetVisibility(1) end
-    return c
-end
-local function refreshFocus()
-    for i=1,ui.count do
-        local c=ui.pool[i]
-        if c.action then
-            local focused=c.hit:HasUserFocus(ui.pc)
-            local now=focused or c.hit:IsHovered()
-            if now~=c.hot then c.bg:SetBrushColor(now and hot or c.color);c.hot=now end
-            if focused then ui.focus=c.id end
-        end
-    end
-end
-local function render()
-    ui.count=0;ui.actions={};ui.first=nil;ui.focusCell=nil
-    if ui.field then ui.field.live=false end
-    draw()
-    if ui.field and not ui.field.live then ui.field.obj:SetVisibility(1);ui.field.key=nil end
-    for i,c in ipairs(ui.pool) do
-        c.hot=false
-        if i>ui.count and c.live then
-            c.live=false;c.bg:SetVisibility(1)
-            if c.hit then c.hit:SetVisibility(1) end
-        end
-    end
-    local f=ui.focusCell or ui.first
-    if f and not (ui.field and ui.field.live and ui.field.obj:HasUserFocus(ui.pc)) then
-        f.hit:SetUserFocus(ui.pc)
-    end
-    refreshFocus()
-end
-local function redraw(focus)
-    if not ui then return end
-    ui.focus=focus or ui.focus
-    render()
 end
 local function trouble(err)
-    note("panel error "..tostring(err):sub(1,240))
+    note("native layout error "..tostring(err):sub(1,240))
     close()
 end
-close=function()
-    local old=ui
-    ui=nil
-    if old and ok(old.panel) then pcall(function() old.panel:RemoveFromParent() end) end
-    if old and ok(button) then pcall(function() button.WBP_PalInvisibleButton:SetUserFocus(old.pc) end) end
+local function measure()
+    local layout=object("UMG.Default__WidgetLayoutLibrary")
+    local scale=layout:GetViewportScale(screen)
+    local w=layout:GetViewportSize(screen).X/scale
+    local inset=screen.CanvasPanel_Settings.Slot:GetOffsets()
+    local list=screen.WBP_PalCommonScrollList
+    local pad=list:GetParent().Slot.Padding
+    local gap=list.Slot:GetOffsets()
+    local margin=ui.template.BP_PalTextBlock_Name.Slot:GetOffsets().Left
+    local width=math.max(120,w-inset.Left-inset.Right-pad.Left-pad.Right-gap.Left-gap.Right-2*ui.keyWidth-3*margin)
+    if ui.width==width then return false end
+    ui.width=width
+    return true
+end
+local function remember()
+    local f=ui.field
+    if f and ok(f) then
+        local s=f:GetText():ToString()
+        if ui.edit then ui.edit.alias=s else ui.search=s end
+    end
 end
 local function fire(c)
     if not c or not c.action or ui.busy then return end
@@ -325,90 +305,288 @@ local function fire(c)
     ui.focus=c.id
     c.action()
 end
-local function shortcut(id,x,y,w,text,act,color)
-    cell(id,x,y,w,64,text,act,color,19)
+local function textBlock(template)
+    local t=widget(template)
+    t:SetFont(template.Font)
+    t:SetColorAndOpacity(template.ColorAndOpacity)
+    t:SetVisibility(3)
+    return t
+end
+local function fit(t,s,width)
+    t:SetText(FText(s))
+    t:ForceLayoutPrepass()
+    if t:GetDesiredSize().X<=width then return end
+    local lo,hi=0,utf8.len(s)
+    while lo+1<hi do
+        local n=(lo+hi)//2
+        t:SetText(FText(limit(s,n)))
+        t:ForceLayoutPrepass()
+        if t:GetDesiredSize().X>width then hi=n else lo=n end
+    end
+    t:SetText(FText(limit(s,lo)))
+end
+-- Reuse the complete row blueprint, including its common button, focus
+-- animation, base and flare. The unused modes are all visible on Create.
+local function native(parent)
+    local w=create(ui.template)
+    add(parent,w,ui.template)
+    for _,id in ipairs({"WBP_Title_WorldSettings_ListButton","WBP_OptionSettings_ListContentLR",
+        "WBP_OptionSettings_ListContentSwitch","WBP_OptionSettings_ListContentSlider","WBP_OptionSettings_ClickableButton"}) do
+        w[id]:SetVisibility(1)
+    end
+    local b=w.WBP_OptionSettings_ListContentButton
+    b:SetVisibility(1)
+    return {w=w,hit=w.Button,label=w.BP_PalTextBlock_Name,original=b}
+end
+local function action(c,id,fn)
+    c.id,c.action=id,fn
+    ui.actions[c.hit:GetAddress()]=c
+    if not ui.first then ui.first=c end
+    if ui.focus==id then ui.want=c end
+end
+-- A key well has no modifier/secondary label. Fit a Pal text block to
+-- the well's own fill anchors only when a single icon cannot describe it.
+local function caption(b)
+    local box=widget("VerticalBox")
+    local slot=b.Image_Key:GetParent():AddChild(box)
+    slot:SetAnchors({Minimum={X=0,Y=0},Maximum={X=1,Y=1}})
+    slot:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+    box:SetVisibility(3)
+    local t=textBlock(ui.template.BP_PalTextBlock_Name)
+    local s=box:AddChild(t)
+    s:SetSize({SizeRule=1,Value=1})
+    s:SetVerticalAlignment(2)
+    t:SetJustification(1)
+    return t
+end
+local function well(c,custom,key,alt,plain)
+    local b=custom and c.custom or c.original
+    local token=custom and "right" or "left"
+    local icon=false
+    if not plain and keyName[key] and (not alt or alt=="") then
+        c.w:SetKeyIcon({KeyName=FName(keyName[key])},ui.device=="KM" and 0 or 1)
+        local src=c.original.Image_Key
+        if ok(src.Brush.ResourceObject) then
+            if custom then b:SetIcon(src.Brush) end
+            icon=true
+        end
+    end
+    b.Image_Key:SetVisibility(icon and 4 or 1)
+    if not icon then
+        c[token]=c[token] or caption(b)
+        local s=plain or pretty(key)..(alt and alt~="" and " / "..pretty(alt) or "")
+        fit(c[token],s,ui.keyWidth-16)
+    end
+    if c[token] then c[token]:SetVisibility(icon and 1 or 3) end
+end
+local function columns(c,name,left,right,alt,risk,header)
+    local hash=table.concat({name,left,right,alt or "",tostring(risk),tostring(header),ui.device,ui.lang,ui.width},"\t")
+    if c.hash==hash then return end
+    local b=c.original
+    if not c.custom then
+        c.custom=create(b)
+        add(b:GetParent(),c.custom,b)
+    end
+    b:SetVisibility(4);c.custom:SetVisibility(4)
+    -- SetKeyIcon addresses the first well. Copy the custom brush first.
+    well(c,true,right,nil,header and right)
+    well(c,false,left,alt,header and left)
+    c.custom:EnableWarning(risk and true or false)
+    fit(c.label,name,ui.width)
+    c.hash=hash
+end
+-- Each view has its own pool. Changing filters collapses unmatched rows
+-- in place. Edits never detach the list or recreate its scroll container.
+local function block(kind,make)
+    local v=ui.view
+    v.n=v.n+1
+    local c=v[v.n]
+    if not c then
+        c=make(v.box)
+        c.kind=kind
+        v[v.n]=c
+    end
+    assert(c.kind==kind,"unstable view")
+    if not c.live then c.w:SetVisibility(4);c.live=true;c.hidden=false end
+    return c
+end
+local function line(text)
+    local c=block("line",function(p)
+        local t=textBlock(ui.heading)
+        add(p,t,ui.heading)
+        t:SetAutoWrapText(true)
+        return {w=t}
+    end)
+    if c.text~=text then c.w:SetText(FText(text));c.text=text end
+end
+local function command(parent)
+    local w=create("WBP_CommonButton")
+    local s=parent:AddChild(w)
+    s:SetSize({SizeRule=1,Value=1})
+    s:SetPadding({Left=ui.rowPad.Bottom,Top=0,Right=0,Bottom=0})
+    w:Setup(false)
+    return {w=w,hit=w.WBP_PalInvisibleButton,label=w.Text_Main}
+end
+local function textField(parent)
+    local template=ui.searchTemplate
+    local f=widget(ok(template) and template or "EditableTextBox")
+    if ok(template) then f.WidgetStyle=template.WidgetStyle end
+    f.WidgetStyle.TextStyle.Font=ui.template.BP_PalTextBlock_Name.Font
+    local s=parent:AddChild(f)
+    s:SetSize({SizeRule=1,Value=2})
+    return {w=f}
+end
+local function bar(...)
+    local c=block("bar",function(p)
+        local box=widget("HorizontalBox")
+        local size=widget("SizeBox")
+        add(p,size,ui.template)
+        size:SetMinDesiredHeight(ui.rowHeight)
+        size:AddChild(box)
+        return {w=size,box=box}
+    end)
+    local items={...}
+    for i,item in ipairs(items) do
+        local id,s,fn=item[1],item[2],item[3]
+        local a=c[i]
+        if id=="field" then
+            if not a then a=textField(c.box);c[i]=a end
+            ui.field=a.w
+            a.w:SetHintText(FText(ui.edit and T("输入别名","Enter an alias") or T("搜索功能、来源或按键","Search actions, sources or keys")))
+            if a.w:GetText():ToString()~=s then a.w:SetText(FText(s)) end
+            a.w:SetVisibility(0)
+        else
+            if not a then a=command(c.box);c[i]=a end
+            a.w:SetVisibility(4)
+            if a.text~=s then a.w:SetText(FText(s));a.text=s end
+            -- Disabling the entire CommonButton replaces the background
+            -- with an opaque disabled Slate brush. Disable the label and
+            -- remove the hit target from both mouse and focus navigation.
+            a.hit:SetVisibility(fn and 4 or 1)
+            a.label:SetIsEnabled(fn~=nil)
+            if fn then action(a,id,fn) end
+        end
+    end
+    for i=#items+1,#c do c[i].w:SetVisibility(1) end
+end
+local function filterKey(chord)
+    return chord and chord:match("([^+%s]+)%s*$")
+end
+local function matches(r,search)
+    local k=planned(r)
+    return r[4]==ui.device and (not ui.risks or r.risk) and
+        (not ui.key or filterKey(k)==ui.key or filterKey(r[7])==ui.key or filterKey(r.alt)==ui.key) and
+        (search=="" or table.concat({r[1],title(r),r[5],r[2],pretty(k),pretty(r[7]),pretty(r.alt or "")}," "):lower():find(search,1,true))
+end
+-- Keep indices stable through searches and folds. Add new rows in small
+-- batches on the game thread. No delayed callback owns a detached widget.
+local function bindRow(c,r)
+    if r.src then
+        if not c.heading then
+            c.heading=true
+            c.w.Base:SetVisibility(1)
+            c.label:SetFont(ui.heading.Font)
+            c.label:SetColorAndOpacity(ui.heading.ColorAndOpacity)
+            c.w.Slot:SetPadding(ui.heading.Slot.Padding)
+            if c.custom then c.custom:SetVisibility(1);c.original:SetVisibility(1) end
+        end
+        local src=r.src
+        local folded=ui.collapsed[src]
+        local text=(folded and "+  " or "−  ")..src.."    "..r.count
+        if c.hash~=text or c.width~=ui.width then
+            c.width=ui.width
+            fit(c.label,text,ui.width)
+            local s=c.w.CanvasPanel_0.Slot
+            s:SetSize({X=s:GetSize().X,Y=c.label:GetDesiredSize().Y})
+            c.hash=text
+        end
+        action(c,"group/"..src,function() ui.collapsed[src]=not folded;redraw() end)
+    else
+        if c.heading then
+            c.heading=nil;c.hash=nil
+            c.w.Base:SetVisibility(4)
+            c.label:SetFont(ui.template.BP_PalTextBlock_Name.Font)
+            c.label:SetColorAndOpacity(ui.template.BP_PalTextBlock_Name.ColorAndOpacity)
+            c.w.Slot:SetPadding(ui.rowPad)
+            c.w.CanvasPanel_0.Slot:SetSize(ui.template.CanvasPanel_0.Slot:GetSize())
+        end
+        local custom=r.target
+        if custom=="=" and r[10]=="view" then custom="" end
+        columns(c,(dirty(r) and "* " or "")..title(r),r[7],custom,r.alt,r.risk~=nil)
+        action(c,r.uid,function() edit(r) end)
+    end
+end
+local function fill()
+    local v=ui.view
+    local batch=ui.batch
+    local untilTime=os.clock()+0.007
+    while batch.next<=#batch.rows do
+        local r=batch.rows[batch.next]
+        local c=block("row",native)
+        if r.visible then
+            if c.hidden then c.w:SetVisibility(4);c.hidden=false end
+            bindRow(c,r)
+        elseif not c.hidden then c.w:SetVisibility(1);c.hidden=true end
+        batch.next=batch.next+1
+        if os.clock()>=untilTime and v.n==#v then return end
+    end
+    ui.batch=nil
 end
 local function groupPage()
     clashes()
-    local groups,order,rows={},{},{}
+    local groups,order={},{}
     local search=ui.search:lower()
     for _,r in ipairs(ui.rows) do
-        local src,k=r[1],planned(r)
-        if r[4]==ui.device and (not ui.risks or r.risk) and
-            (not ui.key or k:match("[^+]+$")==ui.key or r[7]:match("[^+]+$")==ui.key or r.alt==ui.key) and
-            (search=="" or table.concat({src,title(r),r[5],r[2],pretty(k),pretty(r[7]),pretty(r.alt or "")}," "):lower():find(search,1,true)) then
-            if not groups[src] then groups[src]={};order[#order+1]=src end
-            table.insert(groups[src],r)
-        end
-    end
-    for _,source in ipairs(order) do
-        local items=groups[source]
-        rows[#rows+1]={src=source,count=#items}
-        if not ui.collapsed[source] then
-            for _,r in ipairs(items) do rows[#rows+1]=r end
-        end
-    end
-    local pages=math.max(1,math.ceil(#rows/8))
-    ui.page=math.min(ui.page,pages)
-    local function toggle(device) ui.device=device;ui.page=1;redraw() end
-    shortcut("km",32,88,225,T("键鼠","Keys / mouse"),function() toggle("KM") end,ui.device=="KM" and accent or blue)
-    shortcut("gp",257,88,165,T("手柄","Gamepad"),function() toggle("GP") end,ui.device=="GP" and accent or blue)
-    shortcut("search",422,88,126,T("搜索","Search"),function() ui.page=1;redraw() end)
-    field("search",552,91,333,53,ui.search)
-    shortcut("clear",894,88,112,T("清空","Clear"),function()
-        ui.search="";ui.key=nil;ui.risks=false;ui.page=1;redraw()
-    end)
-    shortcut("filter",1006,88,286,ui.key and T("筛选  ","Filter  ")..pretty(ui.key) or T("按键筛选","Filter by key"),function()
-        ui.pick=1;redraw("allkeys")
-    end,ui.key and accent or blue)
-    shortcut("risk",1292,88,280,T("只看冲突","Conflicts only")..(ui.risks and "  ✓" or ""),function()
-        ui.risks=not ui.risks;ui.page=1;redraw()
-    end,ui.risks and accent or blue)
-    cell("",32,162,656,52,T("功能","Action"),nil,accent)
-    cell("",688,162,374,52,T("原始按键","Original key"),nil,accent)
-    cell("",1062,162,510,52,T("自定义按键","Custom key"),nil,accent)
-    for i=1,8 do
-        local r=rows[(ui.page-1)*8+i]
-        if not r then break end
-        local y=214+(i-1)*61
-        if r.src then
-            local src=r.src
-            cell("group/"..src,32,y,1540,61,(ui.collapsed[src] and "+  " or "−  ")..limit(src,64).."    "..r.count,function()
-                ui.collapsed[src]=not ui.collapsed[src];redraw()
-            end,blue,20)
-        else
-            cell("",32,y,656,61,limit(title(r),23),nil,dark,19)
-            local original=pretty(r[7])..(r.alt and r.alt~="" and (" / "..pretty(r.alt)) or "")
-            cell("",688,y,374,61,limit(original,30),nil,dark,17)
-            local text=(dirty(r) and "* " or "")..(r.risk and "! " or "")
-            if r[10]=="label" then text=text..T("重命名","Rename")
-            elseif r[10]=="view" or r[10]=="reset" then text=text..T("详情","Details")
-            else text=text..pretty(r.target) end
-            cell(r.uid,1062,y,510,61,text..(r.target=="=" and r[11]=="Inherited" and not dirty(r) and "" or "   ·   "..phase(r)),function() edit(r) end,r.risk and warn or blue,17)
-        end
-    end
-    if #rows==0 then cell("",32,230,1540,120,T("没有匹配项","No matches"),nil,navy) end
-    shortcut("prev",32,716,210,T("上一页","Previous"),function() ui.page=(ui.page-2)%pages+1;redraw() end)
-    cell("",242,716,160,64,ui.page.."  /  "..pages,nil,navy)
-    shortcut("next",402,716,210,T("下一页","Next"),function() ui.page=ui.page%pages+1;redraw() end)
-    cell("",612,716,960,64,T("待应用  ","Staged  ")..changes()..T("     !  可能冲突，点击右列查看原因","     !  Potential conflict. Select a custom key for details."),nil,navy,17)
-    shortcut("reset",32,806,255,T("全部恢复","Restore all"),function()
-        ask("reset",function()
-            for _,r in ipairs(ui.rows) do
-                if r[10]~="view" then r.target="=";r.alias="" end
+        if r[4]==ui.device then
+            local src=r[1]
+            if not groups[src] then groups[src]={src=src,count=0};order[#order+1]=src end
+            local g=groups[src]
+            g[#g+1]=r
+            r.visible=false
+            if matches(r,search) then
+                g.count=g.count+1
+                r.visible=not ui.collapsed[src]
             end
-            redraw("apply")
-        end)
-    end)
-    shortcut("cancel",1100,806,230,T("取消","Cancel"),back)
-    shortcut("apply",1330,806,242,T("应用","Apply"),function()
-        if changes()==0 then return end
+        end
+    end
+    bar({"field",ui.search},{"search",T("搜索","Search"),function() redraw() end},
+        {"clear",T("清空","Clear"),function() ui.search="";ui.key=nil;ui.risks=false;redraw() end},
+        {"filter",ui.key and pretty(ui.key) or T("按键筛选","Filter key"),function() ui.pick=true;redraw("allkeys") end},
+        {"risk",T("只看冲突","Conflicts")..(ui.risks and " ✓" or ""),function() ui.risks=not ui.risks;redraw() end})
+    local function apply()
         local risk=false
         for _,r in ipairs(ui.rows) do if dirty(r) and r.target~=r[9] and r.risk then risk=true end end
         ask(risk and "conflict" or "save",function() query(true) end)
-    end,accent)
+    end
+    bar({"refresh",T("刷新","Refresh"),function() query(false) end},
+        {"reset",T("全部恢复","Restore all"),function()
+            ask("reset",function()
+                for _,r in ipairs(ui.rows) do if r[10]~="view" then r.target="=";r.alias="" end end
+                redraw("apply")
+            end)
+        end},{"cancel",T("取消","Cancel"),back},
+        {"apply",T("应用","Apply").." ("..changes()..")",changes()>0 and apply or nil})
+    local h=block("row",native)
+    columns(h,T("功能","Action"),T("原始按键","Original key"),T("自定义按键","Custom key"),nil,nil,true)
+    h.hit:SetVisibility(1)
+    h.w:SetVisibility(3)
+    local flat={}
+    local count=0
+    for _,src in ipairs(order) do
+        local g=groups[src]
+        count=count+g.count
+        g.visible=g.count>0
+        flat[#flat+1]=g
+        for _,r in ipairs(g) do flat[#flat+1]=r end
+    end
+    if count==0 then
+        local titleLine=ui.view[1]
+        titleLine.w:SetText(FText(T("没有匹配项","No matches")))
+        titleLine.text=nil
+    end
+    ui.batch={rows=flat,next=1}
+    fill()
 end
-
 
 local function prefix(e)
     return (e.ctrl and "CONTROL+" or "")..(e.alt and "ALT+" or "")..(e.shift and "SHIFT+" or "")
@@ -420,27 +598,38 @@ local function setKey(e,target)
     e.shift=target:find("SHIFT+",1,true)~=nil
 end
 local function pickList()
-    local pages=math.ceil(#keys/30)
-    local function selectKey(k)
+    local function pick(k)
         ui.pick=nil
-        if ui.edit then
-            setKey(ui.edit,prefix(ui.edit)..k);redraw("list")
-        else
-            ui.key=k;ui.page=1;redraw("filter")
+        if ui.edit then setKey(ui.edit,prefix(ui.edit)..k);redraw("list")
+        else ui.key=k;redraw("filter") end
+    end
+    if not ui.edit then bar({"allkeys",T("全部按键","All keys"),function() pick(nil) end},{"back",T("取消","Cancel"),back})
+    else bar({"back",T("取消","Cancel"),back}) end
+    local choices,cols=keys,4
+    if ui.device=="GP" and not ui.edit then
+        -- Filtering the read-only controller list must not offer keyboard
+        -- shortcuts or invent controller bindings.
+        choices,cols={},2
+        local seen={}
+        for _,r in ipairs(ui.rows) do
+            if r[4]=="GP" then
+                for _,key in ipairs({r[7],planned(r),r.alt}) do
+                    local id=filterKey(key)
+                    if id and id~="?" and id~="OFF" and not seen[id] then
+                        choices[#choices+1]=id;seen[id]=true
+                    end
+                end
+            end
         end
     end
-    cell("",32,110,1536,76,T("列表选键   ·   无需按下对应按键","Choose a key without pressing it"),nil,navy)
-    for i=1,30 do
-        local k=keys[(ui.pick-1)*30+i]
-        if k then
-            cell("pick/"..k,32+(i-1)%6*256,205+math.floor((i-1)/6)*92,256,90,pretty(k),function() selectKey(k) end)
+    for i=1,#choices,cols do
+        local items={}
+        for j=i,math.min(i+cols-1,#choices) do
+            local k=choices[j]
+            items[#items+1]={"pick/"..k,pretty(k),function() pick(k) end}
         end
+        bar(table.unpack(items))
     end
-    shortcut("prev",32,714,240,T("上一页","Previous"),function() ui.pick=(ui.pick-2)%pages+1;redraw() end)
-    cell("",272,714,160,64,ui.pick.." / "..pages,nil,navy)
-    shortcut("next",432,714,240,T("下一页","Next"),function() ui.pick=ui.pick%pages+1;redraw() end)
-    if not ui.edit then shortcut("allkeys",850,714,300,T("全部按键","All keys"),function() selectKey(nil) end) end
-    shortcut("back",1310,806,260,T("取消","Cancel"),back)
 end
 edit=function(r)
     ui.edit={row=r,alias=r.alias}
@@ -464,43 +653,43 @@ local function editPage()
     local r=e.row
     local can=r[10]=="bind"
     local labelOnly=r[10]=="label"
-    cell("",32,98,1540,74,limit(r[1].."   /   "..r[5],82),nil,blue,22)
-    cell("",32,176,1540,88,phase(r).."    "..r[12],nil,dark,19)
-    cell("",32,268,770,80,T("原始按键     ","Original key     ")..pretty(r[7])..(r.alt and r.alt~="" and " / "..pretty(r.alt) or ""),nil,dark)
-    cell("",802,268,770,80,T("自定义按键     ","Custom key     ")..pretty(e.target),nil,blue)
+    line(r[1].."   /   "..r[5])
+    line(phase(r).."    "..r[12])
+    local old=r.target
+    r.target=e.target;clashes();r.target=old
+    local preview=block("row",native)
+    columns(preview,title(r),r[7],e.target,r.alt,r.risk~=nil)
+    preview.hit:SetVisibility(1)
+    preview.w:SetVisibility(3)
+    line(T("原始按键     ","Original key     ")..pretty(r[7])..(r.alt and r.alt~="" and " / "..pretty(r.alt) or "")..
+        T("         自定义按键     ","         Custom key     ")..pretty(e.target))
     if can then
-        shortcut("list",32,365,295,T("列表选键","Choose from list"),function() ui.pick=1;redraw("pick/A") end,accent)
-        for i,a in ipairs({"ctrl","alt","shift"}) do
-            shortcut(a,327+(i-1)*135,365,135,a:sub(1,1):upper()..a:sub(2),function()
+        local function modifier(a,text)
+            return {a,text..(e[a] and " ✓" or ""),function()
                 e[a]=not e[a]
                 if e.target~="=" and e.target~="OFF" then e.target=prefix(e)..e.target:match("[^+]+$") end
                 redraw()
-            end,e[a] and accent or blue)
+            end}
         end
-        shortcut("capture",732,365,266,T("录入按键","Capture key"),function()
-            ui.capture={ticks=0};ui.notice=nil;redraw("back")
-        end)
-        shortcut("inherit",998,365,285,T("继承原值","Inherit"),function() setKey(e,"=");redraw() end)
-        shortcut("off",1283,365,289,T("禁用此动作","Disable action"),function() setKey(e,"OFF");redraw() end)
-        cell("",32,438,1540,68,T("可能触发其他模组。尤其是 F5 至 F10，请优先从列表选取。鼠标键仅从列表选择。",
-            "Other mods can still fire. Prefer the list for F5 to F10 and mouse buttons."),nil,navy,18)
+        bar({"list",T("列表选键","Key list"),function() ui.pick=true;redraw("pick/A") end},
+            modifier("ctrl","Ctrl"),modifier("alt","Alt"),modifier("shift","Shift"))
+        bar({"capture",T("录入按键","Capture key"),function() ui.capture={ticks=0};ui.notice=nil;redraw("back") end},
+            {"inherit",T("继承原值","Inherit"),function() setKey(e,"=");redraw() end},
+            {"off",T("禁用此动作","Disable action"),function() setKey(e,"OFF");redraw() end})
+        line(T("可能触发其他模组。F5 至 F10 请优先从列表选取。鼠标键仅从列表选择。",
+            "Other mods can still fire. Use the list for F5 to F10 and mouse buttons."))
     end
     if can or labelOnly then
-        cell("",32,514,440,72,labelOnly and T("重命名  ·  留空恢复编号","Rename · clear for number") or T("显示别名（可选）","Alias (optional)"),nil,blue,18)
-        field("alias",480,518,860,60,e.alias)
-        shortcut("erase",1350,516,222,T("清除","Clear"),function() e.alias="";redraw() end)
+        line(labelOnly and T("重命名 · 留空恢复编号","Rename · clear for number") or T("显示别名（可选）","Alias (optional)"))
+        bar({"field",e.alias},{"erase",T("清除","Clear"),function() e.alias="";redraw() end})
     end
-    local old=r.target
-    r.target=e.target;clashes()
-    if r.risk then
-        cell("",32,600,1540,94,T("可能冲突     ","May conflict with     ")..limit(r.risk[1].." / "..title(r.risk),68),nil,warn,19)
-    end
-    r.target=old
+    line(r.risk and T("可能冲突     ","May conflict with     ")..r.risk[1].." / "..title(r.risk) or "")
+    local buttons={{"back",T("取消","Cancel"),back}}
     if can or labelOnly or r[10]=="reset" then
-        shortcut("restore",32,806,260,T("恢复","Restore"),function() e.alias="";setKey(e,"=");stage() end)
+        buttons[#buttons+1]={"restore",T("恢复","Restore"),function() e.alias="";setKey(e,"=");stage() end}
     end
-    shortcut("back",1032,806,260,T("取消","Cancel"),back)
-    if can or labelOnly then shortcut("stage",1292,806,280,T("暂存","Stage"),stage,accent) end
+    if can or labelOnly then buttons[#buttons+1]={"stage",T("暂存","Stage"),stage} end
+    bar(table.unpack(buttons))
 end
 local function message(id)
     local messages={
@@ -517,7 +706,7 @@ local function message(id)
         changed=T("来源或配置已变化，暂存项已保留。请重新核对。","Source or configuration changed. Edits retained. Review before applying."),
         error=T("无法完成操作。请检查组件并刷新。","Unable to complete. Check components and refresh."),
         check=T("请刷新以核对保存结果。","Refresh to verify the save result."),
-        ready=T("点击右列编辑或查看详情","Select the right column to edit or inspect")
+        ready=T("选择功能行查看或编辑。管理器的改动请用本页按钮应用或恢复。","Select a row for details. Use the buttons on this page to apply or restore changes.")
     }
     return messages[id] or ""
 end
@@ -538,29 +727,73 @@ back=function()
     elseif changes()>0 then ask("discard",close)
     else close() end
 end
+local function confirm()
+    local c=block("prompt",function(p)
+        local w=create("WBP_CommonPopupWindow")
+        local scale=widget("ScaleBox")
+        add(p,scale,ui.heading)
+        scale:SetStretch(2)
+        scale:SetStretchDirection(1)
+        scale:AddChild(w)
+        w:SetOneButton(false)
+        return {w=scale,dialog=w,yes={hit=w.WBP_CommonButton_L.WBP_PalInvisibleButton},
+            no={hit=w.WBP_CommonButton_R.WBP_PalInvisibleButton}}
+    end)
+    c.dialog:SetMainText(FText(message(ui.question.id)))
+    c.dialog:OverrideLeftButtonText(FText(T("确认","Confirm")))
+    c.dialog:OverrideRightButtonText(FText(T("取消","Cancel")))
+    action(c.no,"no",back)
+    action(c.yes,"yes",function()
+        local q=ui.question;ui.question=nil;ui.focus=q.focus;q.fn()
+    end)
+end
 draw=function()
-    cell("",32,12,400,68,T("按键管理","Key Manager"),nil,navy,30)
-    cell("",432,12,914,68,message(ui.busy or ui.notice or (ui.invalid and "invalid" or "ready")),nil,navy,17)
-    if ui.busy then return end
-    if ui.question then
-        cell("",130,270,1340,180,message(ui.question.id),nil,dark,24)
-        shortcut("no",475,510,320,T("取消","Cancel"),back)
-        shortcut("yes",805,510,320,T("确认","Confirm"),function()
-            local q=ui.question;ui.question=nil;ui.focus=q.focus;q.fn()
-        end,accent)
-    elseif ui.capture then
-        cell("",120,250,1360,165,ui.capture.armed and T("按下组合键。Esc 取消，Backspace 清除。","Press a chord. Esc cancels. Backspace clears.") or
-            T("请先松开触发按键。","Release the opening key first."),nil,dark,24)
-        shortcut("back",630,530,340,T("取消","Cancel"),back)
+    if ui.question then confirm();return end
+    if ui.busy then line(message(ui.busy=="drain" and "busy" or ui.busy));return end
+    if ui.pick then line(T("选择按键","Choose a key"))
+    elseif ui.edit then line(ui.notice and message(ui.notice) or T("按键详情","Binding details"))
+    else line(message(ui.notice or (ui.invalid and "invalid" or "ready"))) end
+    if ui.capture then
+        line(ui.capture.armed and T("按下组合键。Esc 取消，Backspace 清除。","Press a chord. Esc cancels. Backspace clears.") or
+            T("请先松开触发按键。","Release the opening key first."))
+        bar({"back",T("取消","Cancel"),back})
     elseif ui.pick then pickList()
     elseif ui.edit then editPage()
-    else
-        shortcut("refresh",1346,12,226,T("刷新","Refresh"),function() query(false) end)
-        groupPage()
-    end
+    else groupPage() end
 end
-
-
+redraw=function(focus)
+    local id=ui.busy or (ui.question and "confirm") or (ui.capture and "capture") or
+        (ui.pick and (ui.edit and "choose" or "filter"..ui.device)) or (ui.edit and ui.edit.row[10]) or ui.device
+    local prev=ui.view
+    local changed=not prev or prev.id~=id
+    if prev and changed then
+        if not prev.temporary then ui.offset[prev.id]=ui.scroll:GetScrollOffset() end
+        prev.box:SetVisibility(1)
+    end
+    local v=ui.views[id]
+    if not v then
+        v={box=widget("VerticalBox"),id=id,temporary=id~="KM" and id~="GP"}
+        ui.panel:AddChild(v.box)
+        ui.views[id]=v
+    end
+    v.box:SetVisibility(4)
+    v.n=0
+    ui.view=v;ui.actions={};ui.first=nil;ui.want=nil;ui.field=nil;ui.batch=nil
+    ui.focus=focus or ui.focus
+    draw()
+    for i=v.n+1,#v do
+        if v[i].live then v[i].w:SetVisibility(1);v[i].live=false end
+    end
+    local f=ui.want or ui.first
+    if f and not (ui.field and ui.field:HasUserFocus(ui.pc)) then
+        -- Explicit view restoration owns its offset. Let Slate follow the
+        -- next user navigation, even across off-screen rows.
+        if ui.follow then ui.scroll:SetScrollWhenFocusChanges(0) end
+        f.hit:SetUserFocus(ui.pc)
+        if ui.follow then ui.scroll:SetScrollWhenFocusChanges(ui.follow) end
+    end
+    if changed then ui.scroll:SetScrollOffset(ui.offset[id] or 0) end
+end
 local function capture()
     local c=ui.capture
     local code=sample()
@@ -592,7 +825,11 @@ query=function(save)
             if dirty(r) then data=data..r.index.."\t"..r.target.."\t"..hex(r.alias).."\n" end
         end
     end
-    if not submit(data) then ui.notice="error";redraw();return end
+    if not submit(data) then
+        -- Drain one previous worker. Never retry a save.
+        if not save and not ui.draining then ui.busy="drain";redraw();return end
+        ui.notice="error";redraw();return
+    end
     ui.busy=save and "saving" or "busy"
     ui.notice=nil
     redraw()
@@ -600,9 +837,28 @@ end
 local function update()
     if not ok(screen) or not screen:IsVisible() or not ok(button) or not ok(ui.panel) or
        not ok(ui.panel:GetParent()) or not ok(ui.pc) then close();return end
+    local k=ui.keys
+    if not same(k,screen.KeySettings) or not same(k:GetParent(),ui.scroll) then close(true);return end
+    if not k:IsVisible() then
+        if ui.opening and ui.opening>0 then ui.opening=ui.opening-1;return end
+        close(true);return
+    end
+    ui.opening=nil
+    local device=k.Current==1 and "GP" or "KM"
+    if k.VerticalBox_KM:IsVisible() then k.VerticalBox_KM:SetVisibility(1) end
+    if k.VerticalBox_GP:IsVisible() then k.VerticalBox_GP:SetVisibility(1) end
+    if device~=ui.device then
+        remember()
+        ui.filters[ui.device]=ui.key;ui.key=ui.filters[device]
+        ui.device=device;ui.edit=nil;ui.pick=nil;ui.question=nil;ui.capture=nil
+        redraw("search")
+    end
     if ui.busy then
         local result=poll()
         if not result then return end
+        if ui.busy=="drain" then
+            ui.busy=nil;ui.draining=true;query(false);ui.draining=nil;return
+        end
         local saved=ui.busy=="saving"
         ui.busy=nil
         if result:sub(1,1)=="!" then
@@ -613,6 +869,7 @@ local function update()
         redraw()
         return
     end
+    if ui.batch then fill() end
     ui.ticks=ui.ticks+1
     if ui.ticks%6==0 then
         local lang=language()
@@ -620,9 +877,10 @@ local function update()
             remember()
             ui.capture=nil;ui.lang=lang;label(button,lang);query(false);return
         end
-        if ui.field and ui.field.live and ui.field.key=="search" then
-            local text=ui.field.obj:GetText():ToString()
-            if text~=ui.search then ui.search=text;ui.page=1;redraw() end
+        if measure() then remember();redraw() end
+        if ui.field and not ui.edit then
+            local text=ui.field:GetText():ToString()
+            if text~=ui.search then ui.search=text;redraw() end
         end
     end
     local down=ui.pc:IsInputKeyDown({KeyName=FName("Gamepad_FaceButton_Right")}) or
@@ -630,26 +888,30 @@ local function update()
     local pressed=down and not ui.down
     ui.down=down
     if pressed then back();return end
-    if ui.capture then capture() else refreshFocus() end
+    if ui.capture then capture() end
 end
 local function tick(active)
-    if not ui or ui~=active then return end
+    if not ui or session~=active then return end
     local success,err=pcall(update)
     if not success then trouble(err);return end
     if ui then
-        ExecuteWithDelay(ui.capture and 32 or 85,function()
+        ExecuteWithDelay(ui.batch and 8 or ui.capture and 32 or 85,function()
             ExecuteInGameThread(function() tick(active) end)
         end)
     end
 end
 local function open()
     if ui then return end
-    ui={lang=language(),rows={},page=1,device="KM",search="",collapsed={},ticks=0,focus="km",down=true}
+    session=session+1
+    ui=draft or {rows={},search="",collapsed={},focus="search"}
+    draft=nil
+    ui.lang=language();ui.ticks=0;ui.down=true
     mount()
+    measure()
     -- A previous panel may have closed while a one-shot worker was finishing.
     poll()
     query(false)
-    tick(ui)
+    tick(session)
 end
 
 local pending
@@ -679,6 +941,10 @@ local function followLanguage(page,row,tag)
 end
 local function launch(source)
     if ui and ok(source) then
+        for _,name in ipairs({"Graphic","Sound","Game","Other","Key"}) do
+            local m=screen["WBP_OptionSettings_MenuButton_"..name]
+            if ok(m) and same(source,m.WBP_PalInvisibleButton) then close(true);return end
+        end
         local c=ui.actions and ui.actions[source:GetAddress()]
         if c and same(c.hit,source) then
             local success,err=pcall(fire,c)
@@ -711,7 +977,7 @@ local function attach(page)
     detach()
     local success=pcall(function()
         label(row,language())
-        assert(ok(list:AddChild(row)))
+        add(list,row,parentButton)
         label(row,language())
         assert(same(row:GetParent(),list))
     end)
@@ -738,6 +1004,13 @@ local function cancel(page)
     if same(page,pending) then pending=nil;generation=generation+1 end
 end
 local function bind()
+    local keyClass=menuPath:gsub("WBP_OptionSettings","WBP_Key_Settings")
+    listen(keyClass..":SwitchPanel",function(k)
+        if ui and same(k,ui.keys) and ok(ui.panel) then
+            k.VerticalBox_KM:SetVisibility(1)
+            k.VerticalBox_GP:SetVisibility(1)
+        end
+    end)
     listen(menuPath..":OpenPanel",queue)
     listen(menuPath..":OnSetup",queue)
     listen(menuPath..":ClosePanel",function(page)
@@ -746,7 +1019,7 @@ local function bind()
     end)
     listen(menuPath..":Destruct",function(page)
         cancel(page)
-        if same(page,screen) then ui,screen,button=nil,nil,nil end
+        if same(page,screen) then detach() end
     end)
 end
 NotifyOnNewObject(menuPath,function(page)
