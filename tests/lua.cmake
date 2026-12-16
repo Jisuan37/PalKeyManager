@@ -1,0 +1,8 @@
+function(make_headers_visible target directory)
+endfunction()
+add_subdirectory("${deps}/LuaRaw" "${gen}/lua" EXCLUDE_FROM_ALL)
+add_executable(logic logic.cpp)
+set_property(SOURCE logic.cpp APPEND PROPERTY OBJECT_DEPENDS "${gen}/embedded.hpp")
+target_include_directories(logic PRIVATE "${gen}")
+target_link_libraries(logic PRIVATE LuaRaw)
+add_test(NAME register_semantics COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/logic.lua")
