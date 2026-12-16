@@ -8,11 +8,11 @@ local function ok(o) return o and o:IsValid() end
 local function same(a,b) return ok(a) and ok(b) and a:GetAddress()==b:GetAddress() end
 local function note(s) print("[PalKeyManager] "..s.."\n") end
 local function object(path) return StaticFindObject("/Script/"..path) end
+local modes={"device","zh-Hans","en"}
+local chosen=PKM_Language("read")
 local function language()
-    local lib=object("Engine.Default__KismetInternationalizationLibrary")
-    local zh=ok(lib) and lib:GetCurrentLanguage():ToString():lower():sub(1,2)=="zh"
-    if zh then PKM_Chinese() else PKM_English() end
-    return zh and "zh-Hans" or "en"
+    if chosen=="en" or chosen=="zh-Hans" then return chosen end
+    return PKM_Language("system")
 end
 local function label(b,lang)
     b.BP_PalTextBlock_Name:SetText(FText(lang=="en" and "Key Manager" or "按键管理"))
@@ -247,6 +247,8 @@ close=function(switching)
     ui=nil
     draft=nil
     if not u then return end
+    PKM_Shift("reset")
+    if ok(u.guide) then pcall(function() u.guide:RemoveFromParent() end) end
     if ok(u.scroll) then
         if switching and u.revision and u.busy~="saving" then
             if u.view and not u.view.temporary then u.offset[u.view.id]=u.scroll:GetScrollOffset() end
@@ -432,7 +434,25 @@ local function textField(parent)
     local f=widget(ok(template) and template or "EditableTextBox")
     if ok(template) then f.WidgetStyle=template.WidgetStyle end
     f.WidgetStyle.TextStyle.Font=ui.template.BP_PalTextBlock_Name.Font
-    local s=parent:AddChild(f)
+    local host=f
+    if not ui.edit then
+        -- Reuse the adjacent button's frame without adding another focus target.
+        host=widget("Overlay")
+        local frame=create("WBP_CommonButton")
+        local border=host:AddChild(frame)
+        border:SetHorizontalAlignment(0)
+        border:SetVerticalAlignment(0)
+        frame:Setup(false)
+        frame:SetText(FText(""))
+        frame.WBP_PalInvisibleButton:SetVisibility(1)
+        frame:SetVisibility(3)
+        local inset=ui.rowPad.Bottom
+        local field=host:AddChild(f)
+        field:SetHorizontalAlignment(0)
+        field:SetVerticalAlignment(0)
+        field:SetPadding({Left=inset,Top=inset,Right=inset,Bottom=inset})
+    end
+    local s=parent:AddChild(host)
     s:SetSize({SizeRule=1,Value=2})
     return {w=f}
 end
@@ -464,6 +484,7 @@ local function bar(...)
             -- remove the hit target from both mouse and focus navigation.
             a.hit:SetVisibility(fn and 4 or 1)
             a.label:SetIsEnabled(fn~=nil)
+            a.w:SetRenderOpacity(fn and 1 or 0.75)
             if fn then action(a,id,fn) end
         end
     end
@@ -532,6 +553,72 @@ local function fill()
     end
     ui.batch=nil
 end
+-- Match the original guide bar's canvas anchors. Its left spacer stretches
+-- to fill the available space, so reserve only the bar's desired width.
+local function guideLayout()
+    local bar=ui.guideBar
+    local src=bar.Slot
+    local s=ui.guide.Slot
+    local p=src:GetOffsets()
+    s:SetAnchors(src:GetAnchors())
+    s:SetAlignment(src:GetAlignment())
+    s:SetOffsets({Left=p.Left,Top=p.Top,Right=p.Right+bar:GetDesiredSize().X,Bottom=p.Bottom})
+end
+local function makeGuide(c)
+    local icon=screen.WBP_PalKeyGuideIcon_Default
+    local text=screen.BP_PalTextBlock_Default
+    local bar=icon:GetParent()
+    if not same(bar,text:GetParent()) or not same(bar:GetParent(),screen.CanvasPanel_Settings)
+        or class(bar)~="HorizontalBox" or class(bar.Slot)~="CanvasPanelSlot" then return end
+    c.w:SetKeyIcon({KeyName=FName("LeftShift")},0)
+    c.original:SetVisibility(1)
+    local src=c.original.Image_Key
+    if not ok(src.Brush.ResourceObject) then return end
+    local guide=widget("HorizontalBox")
+    ui.guide,ui.guideBar=guide,bar
+    bar:GetParent():AddChild(guide)
+    guide:SetVisibility(3)
+    guide:AddChild(widget("Spacer")):SetSize({SizeRule=1,Value=1})
+    local image=widget("Image")
+    image:SetBrush(src.Brush)
+    local size=widget("SizeBox")
+    size:SetHeightOverride(icon:GetDesiredSize().Y)
+    size:SetWidthOverride(icon:GetDesiredSize().X)
+    size:AddChild(image)
+    add(guide,size,icon)
+    ui.guideText=textBlock(text)
+    add(guide,ui.guideText,text)
+    guideLayout()
+end
+local function languageRow()
+    local c=block("language",function(p)
+        local row=native(p)
+        row.selector=row.w.WBP_OptionSettings_ListContentLR
+        row.selector:SetVisibility(4)
+        if not ui.guide then makeGuide(row) end
+        return row
+    end)
+    local lr=c.selector
+    ui.selector=lr
+    local index=chosen=="en" and 2 or chosen=="zh-Hans" and 1 or 0
+    if c.lang~=ui.lang then
+        c.label:SetText(FText(T("界面语言","Interface language")))
+        lr:SetupSelections({T("设备语言","Device language"),"简体中文","English"},index)
+        c.lang=ui.lang
+    end
+    if lr.Current~=index then lr:SelectByIndex(index) end
+    action(c,"language",function() lr:SelectByIndex((lr.Current+1)%#modes) end)
+    if ui.guideText then ui.guideText:SetText(FText(T("English","简体中文"))) end
+end
+local function undo()
+    local offset=ui.scroll:GetScrollOffset()
+    for _,r in ipairs(ui.rows) do
+        if dirty(r) then r.target,r.alias=r[9],r[6] end
+    end
+    ui.notice=nil
+    redraw("refresh")
+    ui.scroll:SetScrollOffset(offset)
+end
 local function groupPage()
     clashes()
     local groups,order={},{}
@@ -549,6 +636,7 @@ local function groupPage()
             end
         end
     end
+    languageRow()
     bar({"field",ui.search},{"search",T("搜索","Search"),function() redraw() end},
         {"clear",T("清空","Clear"),function() ui.search="";ui.key=nil;ui.risks=false;redraw() end},
         {"filter",ui.key and pretty(ui.key) or T("按键筛选","Filter key"),function() ui.pick=true;redraw("allkeys") end},
@@ -558,16 +646,17 @@ local function groupPage()
         for _,r in ipairs(ui.rows) do if dirty(r) and r.target~=r[9] and r.risk then risk=true end end
         ask(risk and "conflict" or "save",function() query(true) end)
     end
+    local pending=changes()
     bar({"refresh",T("刷新","Refresh"),function() query(false) end},
         {"reset",T("全部恢复","Restore all"),function()
             ask("reset",function()
                 for _,r in ipairs(ui.rows) do if r[10]~="view" then r.target="=";r.alias="" end end
                 redraw("apply")
             end)
-        end},{"cancel",T("取消","Cancel"),back},
-        {"apply",T("应用","Apply").." ("..changes()..")",changes()>0 and apply or nil})
+        end},{"undo",T("撤销更改","Undo changes"),pending>0 and undo or nil},
+        {"apply",T("应用","Apply").." ("..pending..")",pending>0 and apply or nil})
     local h=block("row",native)
-    columns(h,T("功能","Action"),T("原始按键","Original key"),T("自定义按键","Custom key"),nil,nil,true)
+    columns(h,T("玩家操作","Player actions"),T("原始按键","Original key"),T("自定义按键","Custom key"),nil,nil,true)
     h.hit:SetVisibility(1)
     h.w:SetVisibility(3)
     local flat={}
@@ -706,7 +795,8 @@ local function message(id)
         changed=T("来源或配置已变化，暂存项已保留。请重新核对。","Source or configuration changed. Edits retained. Review before applying."),
         error=T("无法完成操作。请检查组件并刷新。","Unable to complete. Check components and refresh."),
         check=T("请刷新以核对保存结果。","Refresh to verify the save result."),
-        ready=T("选择功能行查看或编辑。管理器的改动请用本页按钮应用或恢复。","Select a row for details. Use the buttons on this page to apply or restore changes.")
+        localeFailed=T("语言偏好保存失败，已保留原选择。","Language preference could not be saved. Previous selection kept."),
+        ready=T("选择玩家操作查看或编辑。管理器的改动请用本页按钮应用或恢复。","Select a player action to view or edit it. Use the buttons on this page to apply or restore changes.")
     }
     return messages[id] or ""
 end
@@ -779,8 +869,11 @@ redraw=function(focus)
     v.box:SetVisibility(4)
     v.n=0
     ui.view=v;ui.actions={};ui.first=nil;ui.want=nil;ui.field=nil;ui.batch=nil
+    ui.selector=nil
+    PKM_Shift("reset")
     ui.focus=focus or ui.focus
     draw()
+    if ui.guide then ui.guide:SetVisibility(ui.selector and 3 or 1) end
     for i=v.n+1,#v do
         if v[i].live then v[i].w:SetVisibility(1);v[i].live=false end
     end
@@ -834,6 +927,40 @@ query=function(save)
     ui.notice=nil
     redraw()
 end
+local function readChoice()
+    local value=PKM_Language("read")
+    if value~="pending" then chosen=value end
+    return value
+end
+local function updateLanguage()
+    if ui.requested then
+        local saved=readChoice()
+        if saved=="pending" then return end
+        local failed=ui.requested~=saved
+        ui.requested=nil
+        if failed then ui.notice="localeFailed";redraw("language");return end
+        if ui.lang~=language() then
+            remember()
+            ui.lang=language()
+            label(button,ui.lang)
+            query(false)
+            return true
+        end
+        if ui.notice=="localeFailed" then ui.notice=nil end
+        redraw("language")
+        return
+    end
+    if not ui.selector then return end
+    local typing=ui.field and (ui.field:HasUserFocus(ui.pc) or ui.field:HasUserFocusedDescendants(ui.pc))
+    if ui.guide then ui.guide:SetVisibility(typing and 1 or 3) end
+    local nextMode=modes[ui.selector.Current+1]
+    if PKM_Shift(typing and "reset" or "poll")==1 then nextMode=T("en","zh-Hans") end
+    if nextMode and nextMode~=chosen then
+        remember()
+        if PKM_Language(nextMode)=="queued" then ui.requested=nextMode
+        else ui.notice="localeFailed";redraw("language") end
+    end
+end
 local function update()
     if not ok(screen) or not screen:IsVisible() or not ok(button) or not ok(ui.panel) or
        not ok(ui.panel:GetParent()) or not ok(ui.pc) then close();return end
@@ -870,13 +997,10 @@ local function update()
         return
     end
     if ui.batch then fill() end
+    if updateLanguage() then return end
     ui.ticks=ui.ticks+1
-    if ui.ticks%6==0 then
-        local lang=language()
-        if ui.lang~=lang then
-            remember()
-            ui.capture=nil;ui.lang=lang;label(button,lang);query(false);return
-        end
+    if ui.ticks%12==0 then
+        if ui.guide then guideLayout() end
         if measure() then remember();redraw() end
         if ui.field and not ui.edit then
             local text=ui.field:GetText():ToString()
@@ -895,7 +1019,7 @@ local function tick(active)
     local success,err=pcall(update)
     if not success then trouble(err);return end
     if ui then
-        ExecuteWithDelay(ui.batch and 8 or ui.capture and 32 or 85,function()
+        ExecuteWithDelay(ui.batch and 8 or (ui.capture or ui.selector) and 32 or 85,function()
             ExecuteInGameThread(function() tick(active) end)
         end)
     end
@@ -930,15 +1054,6 @@ local function listen(path,cb)
     installed[path]=success and id~=nil
     return installed[path]
 end
-local function followLanguage(page,row,tag)
-    if not same(page,screen) or not same(row,button) then return end
-    ExecuteWithDelay(750,function() ExecuteInGameThread(function()
-        if not same(page,screen) or not same(row,button) or not page:IsVisible() then return end
-        local success,current=pcall(language)
-        if success and current~=tag then label(row,current);tag=current end
-        followLanguage(page,row,tag)
-    end) end)
-end
 local function launch(source)
     if ui and ok(source) then
         for _,name in ipairs({"Graphic","Sound","Game","Other","Key"}) do
@@ -956,12 +1071,14 @@ local function launch(source)
     if not screen:IsVisible() or not button:IsVisible() or not ok(button:GetParent()) then return end
     local anchor=screen.WBP_OptionSettings_MenuButton_Graphic
     if not ok(anchor) or not same(button:GetParent(),anchor:GetParent()) then return end
+    readChoice()
     label(button,language())
     local success,err=pcall(open)
     if not success then trouble(err) end
 end
 local function attach(page)
     if not ok(page) or not page:IsVisible() or page:GetFullName():find("Default__",1,true) then return end
+    if not ui then readChoice() end
     local parentButton=page.WBP_OptionSettings_MenuButton_Graphic
     if not ok(parentButton) then return end
     local list=parentButton:GetParent()
@@ -983,7 +1100,6 @@ local function attach(page)
     end)
     if not success then pcall(function() row:RemoveFromParent() end);return end
     screen,button=page,row
-    followLanguage(page,row,language())
     note("options entry attached")
 end
 local function queue(page)

@@ -53,17 +53,17 @@ internal sealed class Catalog {
         if(Regex.IsMatch(order,@"(?m)^\s*"+Regex.Escape(src)+@"\s*:\s*0\s*$")) return false;
         return Regex.IsMatch(order,@"(?m)^\s*"+Regex.Escape(src)+@"\s*:\s*1\s*$") || File.Exists(Path.Combine(Mods,src,"enabled.txt"));
     }
+    internal static string PreferredLanguage(string root) {
+        var preference=Read(Path.Combine(root,"language.txt"),8);
+        if(preference=="en" || preference=="zh-Hans")return preference;
+        return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="zh"?"zh-Hans":"en";
+    }
     public Catalog(string root,string local,string lang=null) {
         Root=Path.GetFullPath(root).TrimEnd('\\');
         Mods=Path.GetDirectoryName(Root);
         ue=Path.GetDirectoryName(Mods);
         Game=Path.GetFullPath(Path.Combine(ue,@"..\..\.."));
-        var acf=Read(Path.Combine(Game,@"..\..\appmanifest_1623730.acf"));
-        var locale=Read(Path.Combine(Root,"culture.txt")).Trim();
-        Language=lang ?? (locale.StartsWith("en",StringComparison.OrdinalIgnoreCase)?"en":
-            locale.StartsWith("zh",StringComparison.OrdinalIgnoreCase)?"zh-Hans":
-            acf.Contains("\"schinese\"")?"zh-Hans":acf.Contains("\"english\"")?"en":
-            CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="zh"?"zh-Hans":"en");
+        Language=lang ?? PreferredLanguage(Root);
         English=Language=="en";
         Config=new Settings(Root);
         order=Read(Path.Combine(Mods,"mods.txt"));

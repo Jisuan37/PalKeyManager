@@ -63,11 +63,7 @@ internal sealed partial class Shell {
         if(!Asking && lang==null && editing==null && ++cultureTicks>=30) {
             cultureTicks=0;
             try {
-                string path=System.IO.Path.Combine(root,"culture.txt");
-                if(System.IO.File.Exists(path)){
-                    string next=System.IO.File.ReadAllText(path).Trim();
-                    if((next=="zh-Hans" || next=="en") && next!=Data.Language) Reload(true);
-                }
+                if(Catalog.PreferredLanguage(root)!=Data.Language) Reload(true);
             } catch(System.IO.IOException) { }
         }
         if(countdown>0){

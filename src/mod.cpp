@@ -14,10 +14,34 @@ using namespace RC;
 using Lua = RC::LuaMadeSimple::Lua;
 #include "adapter.hpp"
 #include "native.hpp"
+#include "language.hpp"
 namespace {
-std::atomic<int> localeRequested{0};
-int chinese(const Lua&) { localeRequested=1; return 0; }
-int english(const Lua&) { localeRequested=2; return 0; }
+using language::Choice;
+std::atomic<Choice> preference{Choice::device},requested{Choice::none};
+int shiftShortcut(const Lua& lua) noexcept {
+    static language::ShiftTap tap;
+    try {
+        const bool enabled=lua.is_string() && lua.get_string()=="poll";
+        lua.set_integer(tap.update(enabled?native::foregroundKeys(!tap.pressed):-1) ? 1 : 0);
+        return 1;
+    }catch(...){tap={};return 0;}
+}
+int locale(const Lua& lua) noexcept {
+    try {
+        if(!lua.is_string())return 0;
+        const auto arg=lua.get_string();
+        if(arg=="system")lua.set_string(language::systemTag(GetUserDefaultUILanguage()));
+        else if(arg=="read")lua.set_string(requested.load()==Choice::none ?
+            language::tag(preference.load()) : "pending");
+        else {
+            auto next=language::parse(arg);
+            auto empty=Choice::none;
+            if(next==Choice::none || !requested.compare_exchange_strong(empty,next))return 0;
+            lua.set_string("queued");
+        }
+        return 1;
+    }catch(...){return 0;}
+}
 struct Row {
     unsigned key,mods,kind;
     std::array<wchar_t,96> source{};
@@ -25,14 +49,6 @@ struct Row {
 class Manager final: public CppUserModBase {
     fs::path root;
     Config config;
-    int culture{};
-    void setLanguage(int id){
-        if(culture==id)return;
-        std::ofstream file(root/"culture.tmp");
-        file<<(id==1?"zh-Hans":"en");
-        file.close();
-        if(file && MoveFileExW((root/"culture.tmp").c_str(),(root/"culture.txt").c_str(),MOVEFILE_REPLACE_EXISTING)) culture=id;
-    }
     std::mutex io;
     using Clock=std::chrono::steady_clock;
     std::atomic<long long> due{0};
@@ -85,10 +101,11 @@ class Manager final: public CppUserModBase {
     }
     static void tick(CppUserModBase* base) noexcept {
         auto& self=*static_cast<Manager*>(base);
-        try {
-            if(localeRequested.load()) self.setLanguage(localeRequested.exchange(0));
-
-        } catch (...) {}
+        // Only publish a language change after its independent write succeeds.
+        if(auto next=requested.load();next!=Choice::none){
+            try {if(language::save(self.root,next))preference=next;} catch (...) {}
+            requested=Choice::none;
+        }
         auto due=self.due.load();
         const bool queued=native::state.load()==native::State::queued;
         if (queued || (due && now()>=due && self.due.compare_exchange_strong(due,0))) {
@@ -109,8 +126,8 @@ class Manager final: public CppUserModBase {
                 main.register_function("PKM_Request",&native::request);
                 main.register_function("PKM_Poll",&native::poll);
                 main.register_function("PKM_Sample",&native::sample);
-                main.register_function("PKM_Chinese",&chinese);
-                main.register_function("PKM_English",&english);
+                main.register_function("PKM_Language",&locale);
+                main.register_function("PKM_Shift",&shiftShortcut);
                 self.log(L"options bridge ready");
                 return;
             }
@@ -132,7 +149,7 @@ class Manager final: public CppUserModBase {
     static void stop(CppUserModBase* base,CStringView name,Lua&,Lua&,Lua&,Lua*) noexcept {
         try {
             auto& self=*static_cast<Manager*>(base);
-            self.due=0;localeRequested=0;
+            self.due=0;
             self.log(L"stop "+std::wstring(name.data,name.size));
         } catch (...) {}
     }
@@ -140,9 +157,10 @@ public:
     ~Manager() override { if(native::task.valid()) native::task.wait(); }
     explicit Manager(fs::path dir):root(std::move(dir)) {
         native::directory=root;
-        ModName=L"PalKeyManager"; ModVersion=L"0.5.0"; ModAuthors=L"PalKeyManager";
+        preference=language::load(root);
+        ModName=L"PalKeyManager"; ModVersion=L"0.5.1"; ModAuthors=L"PalKeyManager";
         ModDescription=L"Local startup key overrides";
-        std::wofstream(root/"session.log")<<L"PalKeyManager 0.5.0\n";
+        std::wofstream(root/"session.log")<<L"PalKeyManager 0.5.1\n";
         config=loadConfig(root);
         log(L"config "+std::wstring(config.checksum.begin(),config.checksum.end()));
         register_on_lua_start(&start);

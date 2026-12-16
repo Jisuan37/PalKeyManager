@@ -92,7 +92,7 @@ local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetA
 local function visit(w,fn)
     if not valid(w) or not w:IsVisible() then return end
     local id=cls(w)
-    if id=="VerticalBox" or id=="HorizontalBox" or id=="SizeBox" or id=="ScaleBox" then
+    if id=="VerticalBox" or id=="HorizontalBox" or id=="SizeBox" or id=="ScaleBox" or id=="Overlay" then
         for i=0,w:GetChildrenCount()-1 do visit(w:GetChildAt(i),fn) end
     elseif id=="WBP_OptionSettings_ListContent_C" then
         fn(w,w.BP_PalTextBlock_Name:GetText():ToString())
@@ -133,9 +133,25 @@ local function resize(x,y)
     settings:SetScreenResolution({X=x,Y=y})
     settings:ApplyResolutionSettings(false)
 end
+local function selector()
+    local lr
+    visit(root(),function(w,s)
+        if s=="界面语言" or s=="Interface language" then lr=w.WBP_OptionSettings_ListContentLR end
+    end)
+    assert(valid(lr) and lr:IsVisible() and cls(lr)=="WBP_OptionSettings_ListContentLR_C","selector")
+    return lr
+end
 local function language(tag)
-    local lib=StaticFindObject("/Script/Engine.Default__KismetInternationalizationLibrary")
-    assert(lib:SetCurrentLanguage(tag,false))
+    selector():SelectByIndex(assert(({device=0,["zh-Hans"]=1,en=2})[tag]))
+end
+local function originalPage()
+    opt.WBP_OptionSettings_MenuButton_Key.WBP_PalInvisibleButton:BP_OnClicked()
+    assert(inner:GetChildrenCount()==2,"return to original")
+end
+local function disabled(text)
+    local b=item(text)
+    assert(not b.Text_Main:GetIsEnabled() and not b.WBP_PalInvisibleButton:IsVisible(),"active "..text)
+    return b
 end
 local function view(tag)
     local v=layout:GetViewportSize(opt)
@@ -155,6 +171,78 @@ local function view(tag)
     end)
     log("view "..tag.." "..v.X.."x"..v.Y.." scale="..layout:GetViewportScale(opt).." rows="..num.." icons="..icons.." conflicts="..conflict.." focus="..focus.." scroll="..outer:GetScrollOffset().."/"..outer:GetScrollOffsetOfEnd())
     shot()
+end
+
+if scenario=="preferences" or scenario=="restart" then
+    local lib=StaticFindObject("/Script/Engine.Default__KismetInternationalizationLibrary")
+    local initial=lib:GetCurrentLanguage():ToString()
+    local function checkMode(index,caption,hint)
+        local lr=selector()
+        assert(lr.Current==index and lr.BP_PalRichTextBlock_C_27:GetText():ToString()==caption,"selected language")
+        assert(lib:GetCurrentLanguage():ToString()==initial,"game language changed")
+        local canvas=opt.CanvasPanel_Settings
+        local guide=canvas:GetChildAt(canvas:GetChildrenCount()-1)
+        assert(guide:IsVisible() and cls(guide)=="HorizontalBox" and guide:GetChildrenCount()==3,"footer")
+        assert(guide:GetChildAt(2):GetText():ToString()==hint and valid(guide:GetChildAt(1):GetChildAt(0).Brush.ResourceObject),"Shift hint")
+        local original=opt.WBP_PalKeyGuideIcon_Default:GetParent()
+        assert(math.abs(guide.Slot:GetOffsets().Right-original.Slot:GetOffsets().Right-original:GetDesiredSize().X)<2,"footer layout")
+        log("mode "..caption.." hint "..hint.." game "..initial)
+    end
+    if scenario=="preferences" then
+        local baseline
+        later(15700,function()
+            checkMode(0,"设备语言","English")
+            item("玩家操作")
+            disabled("撤销更改").WBP_PalInvisibleButton:BP_OnClicked()
+            baseline=item("Toggle nearby panel")
+            shot()
+            selector():MoveRight()
+        end)
+        later(16900,function()
+            checkMode(1,"简体中文","English")
+            click("Toggle nearby panel");click("列表选键");click("F14")
+            box("暂存测试");click("暂存")
+            item("* 暂存测试");item("应用 (1)")
+            click("Cycle sort");box("第二项");click("暂存")
+            item("应用 (2)")
+            shot()
+            outer:SetScrollOffset(630)
+        end)
+        later(17700,function()
+            assert(math.abs(outer:GetScrollOffset()-630)<1,"pre-undo scroll")
+            click("撤销更改")
+        end)
+        later(18400,function()
+            disabled("撤销更改");disabled("应用 (0)")
+            assert(same(item("Toggle nearby panel"),baseline) and math.abs(outer:GetScrollOffset()-630)<1,"undo scroll/identity")
+            item("Cycle sort")
+            log("undo retained row and scroll "..outer:GetScrollOffset())
+            outer:ScrollToStart()
+            box("Toggle nearby");click("搜索")
+            click("Toggle nearby panel");box("搜索中");click("暂存");click("撤销更改")
+            assert(box()=="Toggle nearby" and same(item("Toggle nearby panel"),baseline),"undo filter")
+            click("清空")
+            selector():MoveRight()
+        end)
+        later(20200,function()
+            checkMode(2,"English","简体中文")
+            item("Player actions");disabled("Undo changes");shot()
+            log("undo and language OK")
+        end)
+    else
+        later(15700,function()
+            checkMode(2,"English","简体中文")
+            item("Player actions");disabled("Undo changes")
+            shot()
+            language("device")
+        end)
+        later(17700,function()
+            checkMode(0,"设备语言","English")
+            item("玩家操作");disabled("撤销更改");originalPage()
+            assert(opt.CanvasPanel_Settings:GetChildrenCount()==6,"guide leaked")
+            log("preference restart and device reset OK")
+        end)
+    end
 end
 
 if scenario=="layout" then
@@ -209,7 +297,12 @@ if scenario=="layout" then
     later(34000,function() view("pick") end)
     later(34600,function() click("F14");box("test");click("Stage");click("Apply",true) end)
     later(35600,function() view("yes") end)
-    later(36200,function() click("Cancel");click("Cancel");click("Confirm");log("cancel complete");language("zh-Hans");resize(1440,900) end)
+    later(36200,function()
+        click("Cancel");click("Undo changes");disabled("Undo changes")
+        item("Toggle nearby panel")
+        language("device");resize(1440,900)
+    end)
+    later(38000,function() item("玩家操作");log("cancel complete") end)
 end
 
 if scenario=="edit" then
@@ -254,7 +347,7 @@ if scenario=="edit" then
     later(22400,function()
         changed()
         item("Saved.",true)
-        click("Cancel");leave()
+        disabled("Undo changes");originalPage();leave()
         entry.WBP_PalInvisibleButton:BP_OnClicked()
     end)
     later(24700,function()
@@ -263,7 +356,7 @@ if scenario=="edit" then
         item("Restart pending",true);item("F14",true)
         click("Restore")
         item("* "..panelTitle)
-        click("Cancel");click("Confirm");leave()
+        click("Undo changes");changed();disabled("Undo changes");originalPage();leave()
         entry.WBP_PalInvisibleButton:BP_OnClicked()
         log("saved alias + F14 readback and discard OK")
     end)
@@ -274,9 +367,10 @@ if scenario=="edit" then
     end)
     later(28700,function()
         item(panelTitle);item("Saved.",true)
-        click("Cancel");leave()
-        language("zh-Hans")
-        log("restore all saved OK")
+        disabled("Undo changes");language("device")
+    end)
+    later(30200,function()
+        item("玩家操作");originalPage();leave();log("restore all saved OK")
     end)
 end
 
@@ -336,7 +430,7 @@ if scenario=="cycle" then
     later(21600,function()
         item("* 未提交")
         log("draft survived native switch")
-        click("取消");click("确认")
+        click("撤销更改");disabled("撤销更改");originalPage()
         nativeOnly();gc()
     end)
     later(22800,function() count("after switch");nativeOnly() end)
@@ -346,7 +440,7 @@ if scenario=="cycle" then
         later(t+1800,function()
             assert(inner:GetChildrenCount()==3 and same(findEntry(),entry))
             item("Toggle HUD");item("Toggle nearby panel")
-            click("取消");nativeOnly();gc()
+            disabled("撤销更改");originalPage();nativeOnly();gc()
             log("cycle "..i.." OK")
         end)
     end
@@ -403,7 +497,7 @@ if scenario=="stress" then
         assert(countRows()==1)
         click("清空")
         assert(same(reference,item("Toggle nearby panel")))
-        click("取消")
+        originalPage()
         assert(inner:GetChildrenCount()==2)
         log("stress done")
     end)
@@ -442,7 +536,7 @@ if scenario=="guards" then
         click("刷新")
     end)
     later(24300,function()
-        item("* 草稿");click("取消");click("确认")
+        item("* 草稿");click("撤销更改");disabled("撤销更改");originalPage()
         assert(inner:GetChildrenCount()==2)
         log("late registration and stale request guard OK")
     end)

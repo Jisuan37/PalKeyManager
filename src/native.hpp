@@ -128,17 +128,18 @@ inline int poll(const Lua& lua) noexcept {
     state=State::idle;
     lua.set_string("!1");return 1;
 }
-// Called only while the explicit capture dialog is visible. No hook or input
-// registration. Ignore all other foreground processes and non-game windows.
-inline int sample(const Lua& lua) noexcept {
+// Only the capture dialog receives a key code. The list uses a Shift-only
+// gesture. Ignore all other foreground processes and non-game windows.
+inline int foregroundKeys(bool shiftOnly=false) noexcept {
     DWORD pid{};
     auto window=GetForegroundWindow();
     wchar_t cls[64]{};
     if(!window || !GetWindowThreadProcessId(window,&pid) || pid!=GetCurrentProcessId() ||
        !GetClassNameW(window,cls,64) || std::wstring_view(cls)!=L"UnrealWindow") {
-        lua.set_integer(-1);return 1;
+        return -1;
     }
     auto down=[](int k){return (GetAsyncKeyState(k)&0x8000)!=0;};
+    if(shiftOnly && !down(VK_SHIFT))return 0;
     int code=0;
     if(down(VK_ESCAPE)) code=VK_ESCAPE;
     else if(down(VK_LWIN)||down(VK_RWIN)) code=-1;
@@ -151,6 +152,9 @@ inline int sample(const Lua& lua) noexcept {
         if(down(VK_MENU)) code|=512;
         if(down(VK_SHIFT)) code|=1024;
     }
-    lua.set_integer(code);return 1;
+    return code;
+}
+inline int sample(const Lua& lua) noexcept {
+    lua.set_integer(foregroundKeys());return 1;
 }
 }

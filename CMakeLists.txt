@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(PalKeyManager VERSION 0.5.0 LANGUAGES CXX C)
+project(PalKeyManager VERSION 0.5.1 LANGUAGES CXX C)
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_BUILD_TYPE STREQUAL "Release")
   message(FATAL_ERROR "Use x64 MSVC Release")
 endif()
@@ -26,4 +26,5 @@ file(READ src/register.lua REGISTER_SCRIPT)
 configure_file(src/embedded.in embedded.hpp @ONLY)
 # Some localized MSVC /showIncludes formats are not parsed by Ninja.
 set_property(SOURCE src/mod.cpp APPEND PROPERTY OBJECT_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/language.hpp"
   "${gen}/ui_version.hpp;${gen}/embedded.hpp;${gen}/Base.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/native.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/sdk.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/adapter.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/direct.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/hash.hpp")
