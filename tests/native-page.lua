@@ -104,13 +104,30 @@ local function root()
     assert(inner:GetChildrenCount()==3,"manager not mounted")
     return inner:GetChildAt(2)
 end
+local function popup()
+    local canvas=opt.WidgetTree.RootWidget
+    for i=0,canvas:GetChildrenCount()-1 do
+        local w=canvas:GetChildAt(i)
+        if cls(w)=="WBP_CommonPopupWindow_C" and w:IsVisible() then return w end
+    end
+end
 local function item(text,partial)
     local w
-    visit(root(),function(c,s)
+    visit(popup() or root(),function(c,s)
         if text==s or (partial and s:find(text,1,true)) then w=w or c end
     end)
     assert(valid(w),"missing "..text)
     return w
+end
+-- Read the displayed secondary key well. The detail page no longer
+-- repeats either key in a separate text block below the row.
+local function rightCaption(row)
+    local key=row.WBP_OptionSettings_ListContentButton:GetParent():GetChildAt(2)
+    local panel=key.Image_Key:GetParent()
+    assert(not key.Image_Key:IsVisible(),"expected a text key")
+    local t=panel:GetChildAt(panel:GetChildrenCount()-1):GetChildAt(0)
+    assert(t:IsVisible(),"hidden key caption")
+    return t:GetText():ToString()
 end
 local function click(text,partial)
     local r=item(text,partial)
@@ -245,6 +262,54 @@ if scenario=="preferences" or scenario=="restart" then
     end
 end
 
+if scenario=="polish" then
+    local group="PalScouter    "
+    local title="Toggle nearby panel"
+    local arrow,prompt
+    later(15700,function()
+        local parent=item(group,true).BP_PalTextBlock_Name:GetParent()
+        arrow=parent:GetChildAt(parent:GetChildrenCount()-1)
+        assert(cls(arrow)=="Image" and valid(arrow.Brush.ResourceObject) and arrow:IsVisible(),"native arrow")
+        assert(rightCaption(item(title))=="更改按键")
+        view("expanded")
+    end)
+    later(16500,function() click(group,true) end)
+    later(17200,function() assert(arrow:IsVisible());view("collapsed") end)
+    later(18000,function()
+        click(group,true);box("BPModLoader");click("搜索")
+        local row=click("未知按键",true)
+        item("重命名（留空恢复编号）")
+        assert(rightCaption(item("玩家操作"))=="修改权限")
+        assert(rightCaption(item(row.BP_PalTextBlock_Name:GetText():ToString()))=="仅可重命名")
+    end)
+    later(18700,function() view("rename") end)
+    later(19400,function()
+        click("取消");click("清空");click(title)
+        item("恢复原始按键")
+        assert(rightCaption(item("玩家操作"))=="自定义按键")
+        assert(rightCaption(item(title))=="使用原始按键")
+    end)
+    later(20200,function() view("editable") end)
+    later(20900,function() click("列表选键");click("F14");click("暂存");click("应用 (",true) end)
+    later(21800,function()
+        prompt=assert(popup(),"modal")
+        local a,o=prompt.Slot:GetAnchors(),prompt.Slot:GetOffsets()
+        assert(same(prompt:GetParent(),opt.WidgetTree.RootWidget) and a.Minimum.X==0 and a.Minimum.Y==0 and a.Maximum.X==1 and a.Maximum.Y==1)
+        assert(o.Left==0 and o.Top==0 and o.Right==0 and o.Bottom==0 and prompt.Slot:GetZOrder()>opt.CanvasPanel_Settings.Slot:GetZOrder())
+        local sub=prompt.ScrollBox_Text:GetChildAt(1)
+        assert(prompt.ScrollBox_Text:GetChildrenCount()==2 and sub:IsVisible() and sub:GetText():ToString()=="设置生效需要重新启动游戏")
+        assert(sub.Font.Size<keys.VerticalBox_KM_Action:GetChildAt(0).BP_PalTextBlock_Name.Font.Size)
+        view("save")
+    end)
+    later(22700,function()
+        click("取消");item("应用 (1)");click("全部恢复")
+        assert(same(prompt,popup()) and not prompt.ScrollBox_Text:GetChildAt(1):IsVisible())
+        click("取消");click("撤销更改");disabled("撤销更改");originalPage()
+        assert(not valid(prompt:GetParent()),"modal left behind")
+        log("polish OK")
+    end)
+end
+
 if scenario=="layout" then
     local function inspectRows()
         local row=item("Toggle nearby panel")
@@ -264,7 +329,7 @@ if scenario=="layout" then
         assert(cls(outer)=="ScrollBox" and cls(opt.WBP_PalCommonScrollList)=="WBP_PalCommonScrollList_C")
         equalSlot(entry,opt.WBP_OptionSettings_MenuButton_Graphic)
         equalSlot(row,ref);equalSlot(key,other)
-        equalSlot(item("−  PalScouter",true),keys.VerticalBox_KM:GetChildAt(0))
+        equalSlot(item("PalScouter    ",true),keys.VerticalBox_KM:GetChildAt(0))
         local height=row.CanvasPanel_0.Slot:GetSize().Y
         local font=row.BP_PalTextBlock_Name.Font.Size
         assert(height==ref.CanvasPanel_0.Slot:GetSize().Y and font==ref.BP_PalTextBlock_Name.Font.Size)
@@ -318,9 +383,9 @@ if scenario=="edit" then
     local original
     later(15700,function()
         original=item(panelTitle)
-        click("−  PalScouter",true)
+        click("PalScouter    ",true)
         assert(not original:IsVisible(),"collapse")
-        click("+  PalScouter",true)
+        click("PalScouter    ",true)
         assert(same(original,item(panelTitle)),"row replaced")
         click("只看冲突");click("只看冲突",true)
         click("按键筛选");item("F24");item("Del");click("F8")
@@ -353,7 +418,7 @@ if scenario=="edit" then
     later(24700,function()
         changed().Button:BP_OnClicked()
         fieldIs("原生 UI 测试")
-        item("Restart pending",true);item("F14",true)
+        item("Restart pending",true);assert(rightCaption(changed())=="F14","saved key")
         click("Restore")
         item("* "..panelTitle)
         click("Undo changes");changed();disabled("Undo changes");originalPage();leave()
@@ -483,7 +548,7 @@ if scenario=="stress" then
         outer:ScrollToStart()
     end)
     later(27200,function()
-        local group=item("−  PKMInspector",true)
+        local group=item("PKMInspector    ",true)
         local start=os.clock()
         group.Button:BP_OnClicked()
         local half=os.clock()
@@ -515,7 +580,7 @@ if scenario=="guards" then
         log("capture cancelled after focus loss="..tostring(lost))
         if not lost then click("取消") end
         click("Shift");click("列表选键");click("F14")
-        item("Shift+F14",true)
+        assert(rightCaption(item("Toggle nearby panel"))=="Shift+F14","modified key")
         box(string.rep("字",49));click("暂存");item("48",true)
         click("取消")
         box("PKMInspector");click("搜索");item("没有匹配项")

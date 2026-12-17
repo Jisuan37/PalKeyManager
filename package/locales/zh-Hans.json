@@ -2,7 +2,7 @@
   "action": "玩家操作",
   "original": "原始按键",
   "custom": "自定义按键",
-  "inherit": "继承原值",
+  "inherit": "恢复原始按键",
   "disabled": "禁用此动作",
   "restart": "待重启",
   "active": "已生效",

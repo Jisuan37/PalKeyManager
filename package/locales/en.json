@@ -2,7 +2,7 @@
   "action": "Player actions",
   "original": "Original key",
   "custom": "Custom key",
-  "inherit": "Inherit",
+  "inherit": "Use original key",
   "disabled": "Disabled",
   "restart": "Restart pending",
   "active": "Active",

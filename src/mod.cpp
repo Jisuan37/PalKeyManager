@@ -158,9 +158,9 @@ public:
     explicit Manager(fs::path dir):root(std::move(dir)) {
         native::directory=root;
         preference=language::load(root);
-        ModName=L"PalKeyManager"; ModVersion=L"0.5.1"; ModAuthors=L"PalKeyManager";
+        ModName=L"PalKeyManager"; ModVersion=L"0.5.2"; ModAuthors=L"PalKeyManager";
         ModDescription=L"Local startup key overrides";
-        std::wofstream(root/"session.log")<<L"PalKeyManager 0.5.1\n";
+        std::wofstream(root/"session.log")<<L"PalKeyManager 0.5.2\n";
         config=loadConfig(root);
         log(L"config "+std::wstring(config.checksum.begin(),config.checksum.end()));
         register_on_lua_start(&start);

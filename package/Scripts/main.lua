@@ -52,7 +52,7 @@ for _,v in ipairs({
     {39,"RIGHT_ARROW","Right","Right"},{40,"DOWN_ARROW","Down","Down"},{45,"INS","Ins","Insert"},{46,"DEL","Del","Delete"}
 }) do key(table.unpack(v)) end
 local function pretty(chord)
-    if chord=="=" then return T("继承","Inherit") end
+    if chord=="=" then return T("使用原始按键","Use original key") end
     if chord=="OFF" then return T("已禁用","Disabled") end
     if chord=="" or chord=="None" then return "—" end
     local k=chord:match("[^+]+$") or chord
@@ -62,7 +62,7 @@ end
 local function phase(r)
     return ({Active=T("已生效","Active"),Pending=T("待重启","Restart pending"),
         ReadOnly=T("仅可查看","Read only"),Unconfirmed=T("未确认","Unconfirmed"),
-        Invalid=T("已失效","Invalid"),Inherited=T("继承","Inherited")})[r[11]] or "?"
+        Invalid=T("已失效","Invalid"),Inherited=T("使用原始按键","Using original key")})[r[11]] or "?"
 end
 local function originalRows(rows)
     local input=FindAllOf("PalPlayerInput") or {}
@@ -248,6 +248,7 @@ close=function(switching)
     draft=nil
     if not u then return end
     PKM_Shift("reset")
+    if u.prompt and ok(u.prompt.dialog) then pcall(function() u.prompt.dialog:RemoveFromParent() end) end
     if ok(u.guide) then pcall(function() u.guide:RemoveFromParent() end) end
     if ok(u.scroll) then
         if switching and u.revision and u.busy~="saving" then
@@ -381,8 +382,8 @@ local function well(c,custom,key,alt,plain)
     end
     if c[token] then c[token]:SetVisibility(icon and 1 or 3) end
 end
-local function columns(c,name,left,right,alt,risk,header)
-    local hash=table.concat({name,left,right,alt or "",tostring(risk),tostring(header),ui.device,ui.lang,ui.width},"\t")
+local function columns(c,name,left,right,alt,risk,header,captionText)
+    local hash=table.concat({name,left,right,alt or "",tostring(risk),tostring(header),captionText or "",ui.device,ui.lang,ui.width},"\t")
     if c.hash==hash then return end
     local b=c.original
     if not c.custom then
@@ -391,7 +392,7 @@ local function columns(c,name,left,right,alt,risk,header)
     end
     b:SetVisibility(4);c.custom:SetVisibility(4)
     -- SetKeyIcon addresses the first well. Copy the custom brush first.
-    well(c,true,right,nil,header and right)
+    well(c,true,right,nil,header and right or captionText)
     well(c,false,left,alt,header and left)
     c.custom:EnableWarning(risk and true or false)
     fit(c.label,name,ui.width)
@@ -425,7 +426,8 @@ local function command(parent)
     local w=create("WBP_CommonButton")
     local s=parent:AddChild(w)
     s:SetSize({SizeRule=1,Value=1})
-    s:SetPadding({Left=ui.rowPad.Bottom,Top=0,Right=0,Bottom=0})
+    local gap=parent:GetChildrenCount()>1 and ui.rowPad.Bottom or 0
+    s:SetPadding({Left=gap,Top=0,Right=0,Bottom=0})
     w:Setup(false)
     return {w=w,hit=w.WBP_PalInvisibleButton,label=w.Text_Main}
 end
@@ -499,6 +501,26 @@ local function matches(r,search)
         (not ui.key or filterKey(k)==ui.key or filterKey(r[7])==ui.key or filterKey(r.alt)==ui.key) and
         (search=="" or table.concat({r[1],title(r),r[5],r[2],pretty(k),pretty(r[7]),pretty(r.alt or "")}," "):lower():find(search,1,true))
 end
+-- Both selector arrows use a left-facing brush. Rotate our own image
+-- without adding a second button or changing the template's transform.
+local function disclosure(c)
+    local arrow=ui.template.WBP_OptionSettings_ListContentLR.WBP_OptionSettings_ListContentRArrow
+    local canvas=arrow.WidgetTree.RootWidget
+    local src=canvas:GetChildAt(1)
+    if not ok(src) or class(src)~="Image" or not ok(src.Brush.ResourceObject) then return end
+    local img=widget("Image")
+    img:SetBrush(src.Brush)
+    img:SetVisibility(3)
+    local s=c.label:GetParent():AddChild(img)
+    local inset=c.label.Slot:GetOffsets().Left
+    local size=src.Slot:GetSize()
+    local height=inset*2/3
+    s:SetAnchors({Minimum={X=0,Y=0.5},Maximum={X=0,Y=0.5}})
+    s:SetAlignment({X=0.5,Y=0.5})
+    s:SetPosition({X=inset/2,Y=0})
+    s:SetSize({X=height*size.X/size.Y,Y=height})
+    return img
+end
 -- Keep indices stable through searches and folds. Add new rows in small
 -- batches on the game thread. No delayed callback owns a detached widget.
 local function bindRow(c,r)
@@ -509,11 +531,14 @@ local function bindRow(c,r)
             c.label:SetFont(ui.heading.Font)
             c.label:SetColorAndOpacity(ui.heading.ColorAndOpacity)
             c.w.Slot:SetPadding(ui.heading.Slot.Padding)
+            c.arrow=c.arrow or disclosure(c)
+            if c.arrow then c.arrow:SetVisibility(3) end
             if c.custom then c.custom:SetVisibility(1);c.original:SetVisibility(1) end
         end
         local src=r.src
         local folded=ui.collapsed[src]
-        local text=(folded and "+  " or "−  ")..src.."    "..r.count
+        if c.arrow then c.arrow:SetRenderTransformAngle(folded and 180 or -90) end
+        local text=(c.arrow and "" or folded and "›  " or "⌄  ")..src.."    "..r.count
         if c.hash~=text or c.width~=ui.width then
             c.width=ui.width
             fit(c.label,text,ui.width)
@@ -525,15 +550,19 @@ local function bindRow(c,r)
     else
         if c.heading then
             c.heading=nil;c.hash=nil
+            if c.arrow then c.arrow:SetVisibility(1) end
             c.w.Base:SetVisibility(4)
             c.label:SetFont(ui.template.BP_PalTextBlock_Name.Font)
             c.label:SetColorAndOpacity(ui.template.BP_PalTextBlock_Name.ColorAndOpacity)
             c.w.Slot:SetPadding(ui.rowPad)
             c.w.CanvasPanel_0.Slot:SetSize(ui.template.CanvasPanel_0.Slot:GetSize())
         end
-        local custom=r.target
-        if custom=="=" and r[10]=="view" then custom="" end
-        columns(c,(dirty(r) and "* " or "")..title(r),r[7],custom,r.alt,r.risk~=nil)
+        local hint
+        if r.target=="=" then
+            hint=r[10]=="bind" and T("更改按键","Change key") or
+                r[10]=="label" and T("仅可重命名","Rename only") or "—"
+        end
+        columns(c,(dirty(r) and "* " or "")..title(r),r[7],r.target,r.alt,r.risk~=nil,false,hint)
         action(c,r.uid,function() edit(r) end)
     end
 end
@@ -619,6 +648,12 @@ local function undo()
     redraw("refresh")
     ui.scroll:SetScrollOffset(offset)
 end
+local function columnHeader(last)
+    local h=block("row",native)
+    columns(h,T("玩家操作","Player actions"),T("原始按键","Original key"),last or T("自定义按键","Custom key"),nil,nil,true)
+    h.hit:SetVisibility(1)
+    h.w:SetVisibility(3)
+end
 local function groupPage()
     clashes()
     local groups,order={},{}
@@ -655,10 +690,7 @@ local function groupPage()
             end)
         end},{"undo",T("撤销更改","Undo changes"),pending>0 and undo or nil},
         {"apply",T("应用","Apply").." ("..pending..")",pending>0 and apply or nil})
-    local h=block("row",native)
-    columns(h,T("玩家操作","Player actions"),T("原始按键","Original key"),T("自定义按键","Custom key"),nil,nil,true)
-    h.hit:SetVisibility(1)
-    h.w:SetVisibility(3)
+    columnHeader()
     local flat={}
     local count=0
     for _,src in ipairs(order) do
@@ -743,15 +775,16 @@ local function editPage()
     local can=r[10]=="bind"
     local labelOnly=r[10]=="label"
     line(r[1].."   /   "..r[5])
-    line(phase(r).."    "..r[12])
+    line((labelOnly or r[11]=="Inherited") and r[12] or phase(r).."    "..r[12])
     local old=r.target
     r.target=e.target;clashes();r.target=old
+    local restricted=labelOnly or r[10]=="view"
+    columnHeader(restricted and T("修改权限","Permissions"))
     local preview=block("row",native)
-    columns(preview,title(r),r[7],e.target,r.alt,r.risk~=nil)
+    local hint=labelOnly and T("仅可重命名","Rename only") or restricted and T("仅可查看","Read only")
+    columns(preview,title(r),r[7],e.target,r.alt,r.risk~=nil,false,hint)
     preview.hit:SetVisibility(1)
     preview.w:SetVisibility(3)
-    line(T("原始按键     ","Original key     ")..pretty(r[7])..(r.alt and r.alt~="" and " / "..pretty(r.alt) or "")..
-        T("         自定义按键     ","         Custom key     ")..pretty(e.target))
     if can then
         local function modifier(a,text)
             return {a,text..(e[a] and " ✓" or ""),function()
@@ -763,13 +796,13 @@ local function editPage()
         bar({"list",T("列表选键","Key list"),function() ui.pick=true;redraw("pick/A") end},
             modifier("ctrl","Ctrl"),modifier("alt","Alt"),modifier("shift","Shift"))
         bar({"capture",T("录入按键","Capture key"),function() ui.capture={ticks=0};ui.notice=nil;redraw("back") end},
-            {"inherit",T("继承原值","Inherit"),function() setKey(e,"=");redraw() end},
+            {"inherit",T("恢复原始按键","Use original key"),function() setKey(e,"=");redraw() end},
             {"off",T("禁用此动作","Disable action"),function() setKey(e,"OFF");redraw() end})
         line(T("可能触发其他模组。F5 至 F10 请优先从列表选取。鼠标键仅从列表选择。",
             "Other mods can still fire. Use the list for F5 to F10 and mouse buttons."))
     end
     if can or labelOnly then
-        line(labelOnly and T("重命名 · 留空恢复编号","Rename · clear for number") or T("显示别名（可选）","Alias (optional)"))
+        line(labelOnly and T("重命名（留空恢复编号）","Rename (clear to restore number)") or T("显示别名（可选）","Alias (optional)"))
         bar({"field",e.alias},{"erase",T("清除","Clear"),function() e.alias="";redraw() end})
     end
     line(r.risk and T("可能冲突     ","May conflict with     ")..r.risk[1].." / "..title(r.risk) or "")
@@ -782,8 +815,8 @@ local function editPage()
 end
 local function message(id)
     local messages={
-        conflict=T("有可能重叠的按键。仍要保存并在重启后应用吗？","Some keys may overlap. Save and apply after restart?"),
-        save=T("保存本次修改？改键需完整重启游戏，别名立即生效。","Save staged edits? Key changes need a full restart. Labels update immediately."),
+        conflict=T("按键可能冲突，是否仍要保存当前修改？","Some keys may conflict. Save changes anyway?"),
+        save=T("是否保存当前修改？","Save current changes?"),
         discard=T("放弃未应用的修改并返回？","Discard staged changes and return?"),
         reset=T("恢复所有可管理按键和名称？点击应用后才会保存。","Restore all managed keys and names? Choose Apply to save."),
         invalid=T("配置损坏，已保留原文件。请退出游戏后检查 overrides.pkm。","Invalid configuration preserved. Check overrides.pkm with the game closed."),
@@ -818,27 +851,45 @@ back=function()
     else close() end
 end
 local function confirm()
-    local c=block("prompt",function(p)
+    local c=ui.prompt
+    if not c then
+        -- The native window centers itself in its parent. The settings root
+        -- spans the viewport, whereas the scroll box excludes the left menu.
+        local canvas=screen.WidgetTree.RootWidget
+        assert(class(canvas)=="CanvasPanel" and same(screen.CanvasPanel_Settings:GetParent(),canvas),"settings canvas")
         local w=create("WBP_CommonPopupWindow")
-        local scale=widget("ScaleBox")
-        add(p,scale,ui.heading)
-        scale:SetStretch(2)
-        scale:SetStretchDirection(1)
-        scale:AddChild(w)
-        w:SetOneButton(false)
-        return {w=scale,dialog=w,yes={hit=w.WBP_CommonButton_L.WBP_PalInvisibleButton},
+        c={dialog=w,yes={hit=w.WBP_CommonButton_L.WBP_PalInvisibleButton},
             no={hit=w.WBP_CommonButton_R.WBP_PalInvisibleButton}}
-    end)
+        ui.prompt=c
+        local slot=canvas:AddChild(w)
+        slot:SetAnchors({Minimum={X=0,Y=0},Maximum={X=1,Y=1}})
+        slot:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+        slot:SetZOrder(screen.CanvasPanel_Settings.Slot:GetZOrder()+1)
+        w:SetOneButton(false)
+        local sub=textBlock(ui.template.BP_PalTextBlock_Name)
+        local font=sub.Font
+        font.Size=math.floor(font.Size*0.85+0.5)
+        sub:SetFont(font)
+        sub:SetRenderOpacity(0.82)
+        sub:SetJustification(1)
+        sub:SetAutoWrapText(true)
+        add(w.ScrollBox_Text,sub,w.BP_PalRichTextBlock_Message)
+        c.sub=sub
+    end
+    c.dialog:SetVisibility(0)
     c.dialog:SetMainText(FText(message(ui.question.id)))
+    local saving=ui.question.id=="save" or ui.question.id=="conflict"
+    c.sub:SetText(FText(T("设置生效需要重新启动游戏","Restart the game for changes to take effect.")))
+    c.sub:SetVisibility(saving and 3 or 1)
     c.dialog:OverrideLeftButtonText(FText(T("确认","Confirm")))
     c.dialog:OverrideRightButtonText(FText(T("取消","Cancel")))
     action(c.no,"no",back)
     action(c.yes,"yes",function()
         local q=ui.question;ui.question=nil;ui.focus=q.focus;q.fn()
     end)
+    c.no.hit:SetUserFocus(ui.pc)
 end
 draw=function()
-    if ui.question then confirm();return end
     if ui.busy then line(message(ui.busy=="drain" and "busy" or ui.busy));return end
     if ui.pick then line(T("选择按键","Choose a key"))
     elseif ui.edit then line(ui.notice and message(ui.notice) or T("按键详情","Binding details"))
@@ -852,7 +903,15 @@ draw=function()
     else groupPage() end
 end
 redraw=function(focus)
-    local id=ui.busy or (ui.question and "confirm") or (ui.capture and "capture") or
+    if ui.question then
+        ui.actions={};ui.first=nil;ui.want=nil;ui.field=nil;ui.selector=nil;ui.batch=nil
+        PKM_Shift("reset")
+        if ui.guide then ui.guide:SetVisibility(1) end
+        confirm()
+        return
+    end
+    if ui.prompt then ui.prompt.dialog:SetVisibility(1) end
+    local id=ui.busy or (ui.capture and "capture") or
         (ui.pick and (ui.edit and "choose" or "filter"..ui.device)) or (ui.edit and ui.edit.row[10]) or ui.device
     local prev=ui.view
     local changed=not prev or prev.id~=id
@@ -974,7 +1033,7 @@ local function update()
     local device=k.Current==1 and "GP" or "KM"
     if k.VerticalBox_KM:IsVisible() then k.VerticalBox_KM:SetVisibility(1) end
     if k.VerticalBox_GP:IsVisible() then k.VerticalBox_GP:SetVisibility(1) end
-    if device~=ui.device then
+    if device~=ui.device and not ui.question then
         remember()
         ui.filters[ui.device]=ui.key;ui.key=ui.filters[device]
         ui.device=device;ui.edit=nil;ui.pick=nil;ui.question=nil;ui.capture=nil

@@ -136,7 +136,7 @@ internal sealed partial class Shell {
         Btn("Refresh").Content=L("refresh");Btn("Restore").Content=L("all");
         Btn("KM").Content=L("keyboard");Btn("GP").Content=L("gamepad");
         Btn("Cancel").Content=T("撤销更改","Undo changes");Btn("Apply").Content=L("apply");
-        Text("Subtitle").Text=T("按键管理    /    Steam · 本地配置","Key bindings    /    Steam · Local settings")+"    0.5.1";
+        Text("Subtitle").Text=T("按键管理    /    Steam · 本地配置","Key bindings    /    Steam · Local settings")+"    0.5.2";
         Text("SearchHint").Text=T("搜索功能、模组或按键","Search actions, mods, keys");
         AutomationProperties.SetName(Box("Search"),Text("SearchHint").Text);
         AutomationProperties.SetName(Combo("Filter"),L("choose"));
@@ -167,7 +167,7 @@ internal sealed partial class Shell {
         if(r.Changed)return T("待应用","Unsaved");
         switch(r.Phase){
             case Phase.Active:return L("active");
-            case Phase.Inherited:return L("inherit");
+            case Phase.Inherited:return T("使用原始按键","Using original key");
             case Phase.ReadOnly:return L("readOnly");
             case Phase.Invalid:return L("invalid");
             case Phase.Pending:return L("restart");
@@ -254,7 +254,7 @@ internal sealed partial class Shell {
         var state=Caption(State(r),r.Changed || r.Stale || r.Phase==Phase.Invalid?"#A55700":r.Phase==Phase.Active?"#006B58":"#506C84",12);
         state.Margin=new Thickness(8,0,0,0);
         DockPanel.SetDock(state,Dock.Right);custom.Children.Add(state);
-        var key=Caption(r.Target=="="?(r.Editable?L("inherit"):r.Unknown?T("重命名","Rename"):"—"):r.Target=="OFF"?L("disabled"):Chord.Display(r.Target),
+        var key=Caption(r.Target=="="?(r.Editable?T("更改按键","Change key"):r.Unknown?T("仅可重命名","Rename only"):"—"):r.Target=="OFF"?L("disabled"):Chord.Display(r.Target),
             r.Editable?"#005B9C":"#587389",13);
         key.FontWeight=FontWeights.SemiBold;key.ToolTip=key.Text;
         var badge=new Border{Background=Color(r.Editable?"#E7F5FE":"#F2F6FA"),CornerRadius=new CornerRadius(5),Padding=new Thickness(10,5,10,5),Child=key,HorizontalAlignment=HorizontalAlignment.Left};

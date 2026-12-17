@@ -1,10 +1,14 @@
-# PalKeyManager 0.5.1
+# PalKeyManager 0.5.2
 
 Windows x64 · Steam · UE4SS
 
 完整构建和测试使用 pwsh -File .\tools\Build.ps1 。关闭游戏和编辑器后用 pwsh -File .\tools\Install.ps1 安装。已有目录不会覆盖。
 
-PalKeyManager 0.5.1 · Steam Windows x64 · 实验版 / Experimental
+PalKeyManager 0.5.2 · Steam Windows x64 · 实验版 / Experimental
+
+点击分组箭头展开或收起。标有「更改按键」的项目可重新绑定。「仅可重命名」的项目只能设置别名，留空可恢复编号。保存前请在画面中央的提示框中确认。
+
+Select a group header to expand or collapse it. Choose Change key to rebind an action. For Rename only entries, clear the alias to restore the number. Review your changes in the centered confirmation dialog.
 
 「撤销更改」仅撤销未应用的按键及别名。界面语言默认跟随 Windows 显示语言，中文使用简体中文，其余使用 English。用列表顶部的左右箭头选择设备语言、简体中文或 English，或在主列表单独轻按 Shift 切换中英文。偏好独立保存在 language.txt。
 
