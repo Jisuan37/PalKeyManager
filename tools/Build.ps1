@@ -22,7 +22,7 @@ Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-ar
 $build="$base\build"
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 $exports = & dumpbin.exe /nologo /exports $UE4SS | ForEach-Object {
-    if ($_ -match '^\s*\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\?\S+)' ) { $sym=$Matches[1]; if ($sym -match 'CppUserModBase@RC@@|^\?(get_name@Mod@|get_program@UE4SSProgram@|get_all_input_events@UE4SSProgram@|(register_function|execute_string|is_string|get_string|set_string|set_integer)@Lua@LuaMadeSimple@)') {$sym} }
+    if ($_ -match '^\s*\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\?\S+)' ) { $sym=$Matches[1]; if ($sym -match 'CppUserModBase@RC@@|^\?(get_name@Mod@|(get_program|get_all_input_events|register_keydown_event)@UE4SSProgram@|(register_function|execute_string|is_string|get_string|set_string|set_integer)@Lua@LuaMadeSimple@)') {$sym} }
 }
 if (!$exports) {throw 'No exports'}
 @('LIBRARY UE4SS.dll','EXPORTS') + $exports | Set-Content -LiteralPath "$build\UE4SS.def" -Encoding ascii

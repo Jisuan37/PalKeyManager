@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <array>
+#include <cwchar>
+#include <string.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -13,6 +15,39 @@ fs::path module_path(HMODULE handle) {
     if (!n || n>=buf.size()) throw std::runtime_error("missing module");
     buf.resize(n);
     return fs::path(buf);
+}
+bool isReparsePoint(const fs::path& path) {
+    DWORD attrs=GetFileAttributesW(path.c_str());
+    return attrs!=INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT)!=0;
+}
+bool safeTreePath(const fs::path& anchor,const fs::path& target) {
+    std::error_code ec;
+    if(anchor.empty() || target.empty()) return false;
+    auto a=fs::absolute(anchor,ec).lexically_normal();
+    if(ec || a.empty()) return false;
+    auto t=fs::absolute(target,ec).lexically_normal();
+    if(ec || t.empty()) return false;
+    DWORD anchorAttrs=GetFileAttributesW(a.c_str());
+    if(anchorAttrs==INVALID_FILE_ATTRIBUTES || (anchorAttrs & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    auto ai=a.begin(), ti=t.begin();
+    for(; ai!=a.end(); ++ai, ++ti) {
+        if(ti==t.end()) return false;
+        if(_wcsicmp(ai->c_str(),ti->c_str())!=0) return false;
+    }
+    if(ti==t.end()) return true;
+    auto current=a;
+    for(; ti!=t.end(); ++ti) {
+        if(ti->empty() || *ti==L".") continue;
+        if(*ti==L"..") return false;
+        current/=*ti;
+        DWORD attrs=GetFileAttributesW(current.c_str());
+        if(attrs==INVALID_FILE_ATTRIBUTES) {
+            auto error=GetLastError();
+            return error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND;
+        }
+        if(attrs & FILE_ATTRIBUTE_REPARSE_POINT) return false;
+    }
+    return true;
 }
 std::string sha256(const fs::path& path) {
     std::ifstream file(path,std::ios::binary);

@@ -21,10 +21,13 @@ target_link_libraries(main PRIVATE "${gen}/UE4SS.lib" bcrypt delayimp)
 target_link_options(main PRIVATE /DELAYLOAD:UE4SS.dll /Brepro)
 enable_testing()
 add_subdirectory(tests)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/register.lua)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/register.lua src/keymap.lua)
 file(READ src/register.lua REGISTER_SCRIPT)
+file(READ src/keymap.lua KEYMAP_SCRIPT)
 configure_file(src/embedded.in embedded.hpp @ONLY)
 # Some localized MSVC /showIncludes formats are not parsed by Ninja.
 set_property(SOURCE src/mod.cpp APPEND PROPERTY OBJECT_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/registry.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/chords.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/language.hpp"
   "${gen}/ui_version.hpp;${gen}/embedded.hpp;${gen}/Base.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/native.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/sdk.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/adapter.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/direct.hpp;${CMAKE_CURRENT_SOURCE_DIR}/src/hash.hpp")

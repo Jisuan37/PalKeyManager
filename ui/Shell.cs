@@ -292,8 +292,9 @@ internal sealed partial class Shell {
         }
         Btn("Reset").Visibility=row.Id!="" && (can || row.Target!="=" || row.Alias!="")?Visibility.Visible:Visibility.Collapsed;
         refreshing=true;
-        choices.Clear();choices.Add("=");choices.Add("OFF");
+        choices.Clear();choices.Add("=");if(!row.Blueprint)choices.Add("OFF");
         choices.AddRange(Chord.Keys.OrderBy(k=>k.Key).Select(k=>k.Value));
+        if(row.ActionMap)choices.Remove("ESCAPE");
         Combo("Choice").ItemsSource=choices.Select(k=>k=="="?L("inherit"):k=="OFF"?L("disabled"):Chord.Display(k)).ToArray();
         Pick(row.Target);refreshing=false;Preview();
         if(can)Combo("Choice").Focus();else if(aliasOnly)Box("Alias").Focus();else Btn("Dismiss").Focus();
@@ -308,14 +309,14 @@ internal sealed partial class Shell {
     string Selected(){
         var selected=Combo("Choice").SelectedIndex;
         if(selected<=0)return "=";
-        if(selected==1)return "OFF";
+        if(choices[selected]=="OFF")return "OFF";
         string value=(Check("Ctrl").IsChecked==true?"CONTROL+":"")+(Check("Alt").IsChecked==true?"ALT+":"")+
             (Check("Shift").IsChecked==true?"SHIFT+":"")+choices[selected];
         return value==editing.Original?"=":value;
     }
     void Preview(){
         if(editing==null || refreshing)return;
-        foreach(string m in new[]{"Ctrl","Alt","Shift"})Check(m).IsEnabled=Combo("Choice").SelectedIndex>1;
+        foreach(string m in new[]{"Ctrl","Alt","Shift"})Check(m).IsEnabled=!editing.Simple && Combo("Choice").SelectedIndex>1;
         string old=editing.Target;
         if(editing.Editable)editing.Target=Selected();
         Data.Conflicts();

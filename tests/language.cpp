@@ -3,7 +3,7 @@
 
 using namespace language;
 static_assert(systemTag(0x0804)=="zh-Hans" && systemTag(0x0404)=="zh-Hans");
-static_assert(systemTag(0x0409)=="en" && systemTag(0x0411)=="en" && systemTag(0)=="en");
+static_assert(systemTag(0x0409)=="en" && systemTag(0x0411)=="ja" && systemTag(0)=="en");
 void check(bool ok){if(!ok)throw std::runtime_error("language regression");}
 int main(int argc,char** argv) {
     check(argc==2);
@@ -16,7 +16,7 @@ int main(int argc,char** argv) {
     check(load(dir)==Choice::device);
     std::ofstream(dir/"culture.txt")<<"en";
     check(load(dir)==Choice::device);
-    for(auto choice : {Choice::english,Choice::chinese,Choice::device,Choice::english})
+    for(auto choice : {Choice::english,Choice::chinese,Choice::device,Choice::ja,Choice::ko,Choice::es,Choice::pt,Choice::ru,Choice::english})
         check(save(dir,choice) && load(dir)==choice);
     auto path=dir/"language.txt";
     HANDLE lock=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);

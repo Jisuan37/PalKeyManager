@@ -9,6 +9,15 @@ Set-Content $entry 'local action="Select";RegisterKeyBind(Key.NUM_ONE,function()
 $hash=(Get-FileHash $entry).Hash
 Set-Content "$pkg\adapters\Portable.pkma" "FirstNamedBindV1 Portable $hash Select" -Encoding ascii
 $file="$pkg\overrides.pkm"
+New-Item -ItemType Directory -Path "$case\AutoPick2\Scripts" | Out-Null
+Copy-Item -LiteralPath "$Root\tests\Mods\AutoPick2\Scripts\main.lua" -Destination "$case\AutoPick2\Scripts"
+$autoHash=(Get-FileHash -LiteralPath "$case\AutoPick2\Scripts\main.lua").Hash
+foreach ($owner in 'AutoPick2','autopick2') {
+    Set-Content -LiteralPath "$pkg\adapters\$owner.pkma" -Value "FirstNamedBindV1 $owner $autoHash ToggleAutoPick" -Encoding ascii
+    $failed=$false
+    try { & $cmd -Root $pkg -Adapter $owner -Expected ALT+L -Target F20 | Out-Null } catch { $failed=$true }
+    if (!$failed -or (Test-Path -LiteralPath $file)) { throw "Dedicated source accepted as portable adapter: $owner" }
+}
 $argsPKM=@{Adapter='Portable';Expected='NUM_ONE';Root=$pkg}
 & $cmd @argsPKM -Target 'SHIFT+CTRL+ONE' |Out-Null
 if((Get-Content $file)[4] -cne 'Select NUM_ONE CONTROL+SHIFT+ONE'){throw 'key normalization'}

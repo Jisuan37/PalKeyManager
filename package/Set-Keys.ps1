@@ -11,6 +11,7 @@ $ErrorActionPreference='Stop'
 $Root=(Resolve-Path -LiteralPath $Root).Path
 if((Split-Path $Root -Leaf) -cne 'PalKeyManager' -or (Get-Item -LiteralPath $Root).LinkType) {throw 'Invalid mod folder'}
 $file=Join-Path $Root 'overrides.pkm'
+if($Adapter -eq 'AutoPick2'){throw 'AutoPick2 requires the dedicated settings entry'}
 if((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file -Force).LinkType){throw 'Refuse linked overrides'}
 if([IO.File]::Exists($file) -and ([IO.File]::ReadAllLines($file))[1] -eq 'PKM2'){
     throw 'Open PalKeyManager.exe to edit the multi-action configuration / 请在设置窗口中编辑多动作配置。'
@@ -24,7 +25,7 @@ if($Target -eq 'INHERIT' -and !$Other){
 function Get-Chord([string]$Chord) {
     $words=$Chord.ToUpperInvariant().Replace('CTRL+','CONTROL+').Split('+')
     $key=$words[-1]
-    if($key -cnotmatch '^(F([1-9]|1[0-9]|2[0-4])|[A-Z]|(NUM_)?(ZERO|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE)|HOME|END|PAGE_UP|PAGE_DOWN|INS|DEL|SPACE|RETURN|BACKSPACE|TAB|UP_ARROW|DOWN_ARROW|LEFT_ARROW|RIGHT_ARROW|ESCAPE)$'){throw "Unknown key $key"}
+    if($key -cnotmatch '^(F([1-9]|1[0-9]|2[0-4])|[A-Z]|(NUM_)?(ZERO|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE)|MULTIPLY|ADD|SUBTRACT|DECIMAL|DIVIDE|HOME|END|PAGE_UP|PAGE_DOWN|INS|DEL|SPACE|RETURN|BACKSPACE|TAB|UP_ARROW|DOWN_ARROW|LEFT_ARROW|RIGHT_ARROW|ESCAPE)$'){throw "Unknown key $key"}
     $parts=@()
     foreach($m in 'CONTROL','ALT','SHIFT'){if($words -contains $m){$parts+=$m}}
     if($words.Length -ne $parts.Count+1){throw 'Duplicate or invalid modifier'}

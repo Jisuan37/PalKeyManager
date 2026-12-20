@@ -1,2 +1,3 @@
 #pragma once
 constexpr char embedded[]=R"PKM(@REGISTER_SCRIPT@)PKM";
+constexpr char keymapScript[]=R"PKM(@KEYMAP_SCRIPT@)PKM";

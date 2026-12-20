@@ -17,17 +17,32 @@ struct ShiftTap {
         return toggle;
     }
 };
-enum class Choice { device, chinese, english, none };
+enum class Choice { device, chinese, english, ja, ko, es, pt, ru, none };
 constexpr std::string_view systemTag(LANGID id) {
+    if(PRIMARYLANGID(id)==LANG_JAPANESE)return "ja";
+    if(PRIMARYLANGID(id)==LANG_KOREAN)return "ko";
+    if(PRIMARYLANGID(id)==LANG_SPANISH)return "es";
+    if(PRIMARYLANGID(id)==LANG_PORTUGUESE)return "pt";
+    if(PRIMARYLANGID(id)==LANG_RUSSIAN)return "ru";
     return PRIMARYLANGID(id)==LANG_CHINESE ? "zh-Hans" : "en";
 }
 constexpr Choice parse(std::string_view s) {
     if(s=="device")return Choice::device;
     if(s=="zh-Hans")return Choice::chinese;
     if(s=="en")return Choice::english;
+    if(s=="ja")return Choice::ja;
+    if(s=="ko")return Choice::ko;
+    if(s=="es")return Choice::es;
+    if(s=="pt")return Choice::pt;
+    if(s=="ru")return Choice::ru;
     return Choice::none;
 }
 constexpr std::string_view tag(Choice value) {
+    if(value==Choice::ja)return "ja";
+    if(value==Choice::ko)return "ko";
+    if(value==Choice::es)return "es";
+    if(value==Choice::pt)return "pt";
+    if(value==Choice::ru)return "ru";
     return value==Choice::chinese?"zh-Hans":value==Choice::english?"en":"device";
 }
 inline Choice load(const std::filesystem::path& dir) {

@@ -11,6 +11,7 @@ class UE4SSProgram {
 public:
     RC_UE4SS_API static UE4SSProgram& get_program();
     RC_UE4SS_API void get_all_input_events(std::function<void(Input::KeySet&)>);
+    RC_UE4SS_API void register_keydown_event(Input::Key,const Input::EventCallbackCallable&,uint8_t,void*);
 };
 namespace LuaMadeSimple {
 class Lua {

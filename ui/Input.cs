@@ -48,7 +48,7 @@ internal sealed partial class Shell {
             if(e.Key==Key.Escape){StopCapture();return;}
             if(e.IsRepeat || waitRelease)return;
             var chord=Chord.Capture(e);
-            if(chord==null){
+            if(chord==null || (editing.Simple && chord.Contains("+"))){
                 Text("Warning").Text=T("请再按一个支持的主键，或按 Esc 取消。","Press a supported key or Esc.");
                 return;
             }

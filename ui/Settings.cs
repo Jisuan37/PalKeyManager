@@ -16,7 +16,8 @@ internal static class Chord {
             {5,"XBUTTON_ONE"},{6,"XBUTTON_TWO"},
             {8,"BACKSPACE"},{9,"TAB"},{13,"RETURN"},{27,"ESCAPE"},{32,"SPACE"},
             {33,"PAGE_UP"},{34,"PAGE_DOWN"},{35,"END"},{36,"HOME"},{37,"LEFT_ARROW"},
-            {38,"UP_ARROW"},{39,"RIGHT_ARROW"},{40,"DOWN_ARROW"},{45,"INS"},{46,"DEL"}
+            {38,"UP_ARROW"},{39,"RIGHT_ARROW"},{40,"DOWN_ARROW"},{45,"INS"},{46,"DEL"},
+            {106,"MULTIPLY"},{107,"ADD"},{109,"SUBTRACT"},{110,"DECIMAL"},{111,"DIVIDE"}
         };
         string[] digits = "ZERO ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE".Split(' ');
         for(int i=0;i<10;i++) {map[48+i]=digits[i]; map[96+i]="NUM_"+digits[i];}
@@ -46,6 +47,13 @@ internal static class Chord {
         int vk=Keys.FirstOrDefault(p=>p.Value==key).Key;
         if(vk>=48 && vk<=57) key=(vk-48).ToString();
         if(vk>=96 && vk<=105) key="Num "+(vk-96);
+        switch(vk){
+            case 106:key="Num *";break;
+            case 107:key="Num +";break;
+            case 109:key="Num -";break;
+            case 110:key="Num .";break;
+            case 111:key="Num /";break;
+        }
         if(vk>=1 && vk<=6) key="Mouse "+(vk==4?3:vk>4?vk-1:vk);
         if(key.EndsWith("_ARROW")) key=key.Split('_')[0];
         values[values.Length-1]=key;
@@ -78,6 +86,41 @@ internal sealed class Settings {
     internal static readonly UTF8Encoding Utf8 = new UTF8Encoding(false,true);
     internal static string Hex(byte[] bytes)=>BitConverter.ToString(bytes).Replace("-","");
     internal static string Digest(byte[] bytes) {using(var h=SHA256.Create()) return Hex(h.ComputeHash(bytes));}
+    internal static string BindingHash(string first,string second)=>Digest(Utf8.GetBytes(first+":"+second));
+    internal static bool IsReparsePoint(string path) {
+        try { return (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0; }
+        catch(Exception) { return false; }
+    }
+    // Reject a reparse point at every existing component from anchor down to path
+    // and reject any lexical escape outside anchor.
+    internal static bool PathChainSafe(string anchor,string path) {
+        try {
+            if(string.IsNullOrEmpty(anchor) || string.IsNullOrEmpty(path)) return false;
+            string a=Path.GetFullPath(anchor).TrimEnd('\\','/');
+            string t=Path.GetFullPath(path).TrimEnd('\\','/');
+            if(!t.Equals(a,StringComparison.OrdinalIgnoreCase) &&
+               !t.StartsWith(a+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)) return false;
+            if(!Directory.Exists(a) && !File.Exists(a)) return false;
+            if(IsReparsePoint(a)) return false;
+            if(t.Equals(a,StringComparison.OrdinalIgnoreCase)) return true;
+            string rel=t.Substring(a.Length+1);
+            string cur=a;
+            foreach(string part in rel.Split(new[]{'\\','/'},StringSplitOptions.RemoveEmptyEntries)) {
+                if(part=="." || part=="..") return false;
+                cur=Path.Combine(cur,part);
+                if(Directory.Exists(cur) || File.Exists(cur)) {
+                    if(IsReparsePoint(cur)) return false;
+                } else break;
+            }
+            return true;
+        } catch(Exception) { return false; }
+    }
+    internal static string TryFingerprint(string path,string anchor) {
+        if(anchor!=null && !PathChainSafe(anchor,path)) return "";
+        try { return Fingerprint(path); }
+        catch(IOException){ return ""; }
+        catch(UnauthorizedAccessException){ return ""; }
+    }
     internal static string Fingerprint(string path) {
         if(!File.Exists(path)) return "";
         using(var h=SHA256.Create()) using(var f=File.OpenRead(path)) return Hex(h.ComputeHash(f));
@@ -107,7 +150,7 @@ internal sealed class Settings {
         if((!legacy && lines[0]!="PKM2") || (legacy && lines.Length<4))throw new InvalidDataException();
         foreach(string line in lines.Skip(legacy?3:1)) {
             var v=(legacy?lines[1]+" "+lines[2]+" "+line+" -":line).Split(' ');
-            if(v.Length!=6 || !Regex.IsMatch(v[0],"^[A-Za-z0-9_]{1,48}$") || !Regex.IsMatch(v[2],"^[A-Za-z0-9_]{1,48}$")
+            if(v.Length!=6 || !Regex.IsMatch(v[0],"^[A-Za-z0-9_-]{1,48}$") || !Regex.IsMatch(v[2],"^[A-Za-z0-9_]{1,48}$")
               || !Regex.IsMatch(v[1],"^[0-9A-F]{64}$") || (v[0]==Override.LabelSource ? v[3]!="OBSERVED" || v[4]!="=" : Chord.Normalize(v[3])!=v[3]) ||
               (v[4]!="OFF" && v[4]!="=" && Chord.Normalize(v[4])!=v[4]) || v[4]==v[3]) throw new InvalidDataException();
             var item=new Override{Source=v[0],Hash=v[1],Id=v[2],Original=v[3],Target=v[4]};

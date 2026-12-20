@@ -61,7 +61,8 @@ internal static class NativeData {
                 var row=model.Rows[index-1];
                 string mode=Mode(model,row),target=fields[1],alias=DecodeAlias(fields[2]);
                 if(mode=="view" || (mode=="reset" && (target!="=" || alias!="")) || row.Pad || row.Id=="" || !seen.Add(row.Identity) || alias==null ||
-                   (mode=="label" && target!="=") || (target!="=" && target!="OFF" &&
+                   (mode=="label" && target!="=") || (row.Simple && target.Contains("+")) || (row.Blueprint && target=="OFF") ||
+                   (target!="=" && target!="OFF" &&
                    (target==row.Original || Chord.Normalize(target)!=target)) ||
                    (target==row.Target && alias==row.Alias))return 6;
                 if(target=="=" && alias=="")values.Remove(row.Identity);
@@ -69,11 +70,13 @@ internal static class NativeData {
                     Original=row.Original,Target=target,Alias=alias};
             }
             // Save validates the full PKM2 file and checks the original fingerprint before atomic replacement.
+            model.ValidateMaps(values.Values);
             model.Config.Save(values.Values);
             return 0;
         }catch(DecoderFallbackException){return 6;}
         catch(InvalidDataException){return 6;}
         catch(IOException){return 5;}
+        catch(UnauthorizedAccessException){return 5;}
     }
     [DllImport("kernel32.dll")]
     static extern IntPtr GetStdHandle(int which);
@@ -110,6 +113,8 @@ internal static class NativeData {
     }
     internal static int Export(string root,string local,string language){
         if(language!="zh-Hans" && language!="en")return 2;
+        try { if((File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0)return 2; }
+        catch(Exception){return 2;}
         var catalog=new Catalog(root,local,language);
         if(!catalog.ManagerEnabled || !catalog.Compatible)return 3;
         string data=Serialize(catalog);

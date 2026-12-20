@@ -1,10 +1,28 @@
 # The test executable uses the input implementation and Lua VM from the pinned SDK.
 include(key_subset.cmake)
+add_library(FreshNative SHARED input_dll.cpp)
+add_executable(registry_test registry.cpp)
+set(dll_game "${gen}/tests/registry-game")
+set_target_properties(FreshNative registry_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${dll_game}/Pal/Binaries/Win64")
+target_link_libraries(FreshNative PRIVATE lab_input)
+target_link_libraries(registry_test PRIVATE FreshNative lab_input bcrypt)
+target_include_directories(registry_test PRIVATE "${gen}" "../src")
+target_compile_definitions(registry_test PRIVATE NOMINMAX)
+set_property(SOURCE registry.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/registry.hpp;${PROJECT_SOURCE_DIR}/src/chords.hpp;${PROJECT_SOURCE_DIR}/src/adapter.hpp")
+add_test(NAME registry_bindings COMMAND registry_test "${dll_game}")
 include(lua.cmake)
 # Parse the production entry and guarded engine fixture with the same Lua VM
 # before packaging. Neither may try to access a game outside its own context.
 add_test(NAME native_entry_guard COMMAND logic "${PROJECT_SOURCE_DIR}/package/Scripts/main.lua")
+add_test(NAME blueprint_bindings COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/blueprint.lua")
+add_test(NAME input_focus COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/input-focus.lua")
+add_test(NAME game_conflicts COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/game-conflicts.lua")
 add_test(NAME native_fixture_guard COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/native-page.lua")
+add_test(NAME palbox_fixture_guard COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/palbox-launch.lua")
+add_test(NAME palscouter_fixture_guard COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/palscouter-launch.lua")
+add_test(NAME ring_fixture_guard COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/ring-launch.lua")
+add_test(NAME autopick_fixture_guard COMMAND logic "${CMAKE_CURRENT_SOURCE_DIR}/autopick-launch.lua")
 add_executable(language_test language.cpp)
 target_include_directories(language_test PRIVATE "../src")
 target_compile_definitions(language_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -15,7 +33,9 @@ target_include_directories(direct_test PRIVATE "${gen}" "../src")
 target_link_libraries(direct_test PRIVATE LuaRaw bcrypt)
 target_compile_definitions(direct_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 set_property(SOURCE direct.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/chords.hpp"
     "${gen}/embedded.hpp;${PROJECT_SOURCE_DIR}/src/adapter.hpp;${PROJECT_SOURCE_DIR}/src/hash.hpp;${PROJECT_SOURCE_DIR}/src/direct.hpp")
 add_test(NAME direct_plans COMMAND direct_test "${CMAKE_CURRENT_SOURCE_DIR}/Mods")
 find_program(POWERSHELL NAMES pwsh powershell REQUIRED)
 add_test(NAME settings COMMAND "${POWERSHELL}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/settings.ps1" -Root "${PROJECT_SOURCE_DIR}" -TestDir "${gen}")
+add_test(NAME isolation_review_guards COMMAND "${POWERSHELL}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/Test-IsolationReview.ps1" -Root "${PROJECT_SOURCE_DIR}" -Logic "$<TARGET_FILE:logic>")
