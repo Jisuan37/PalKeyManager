@@ -1,3 +1,18 @@
+# 2026-12-20 · aac92f2 收尾检查
+
+基线 f38720f。离线证据在 LocalSessions/2026-12-20/final1433。baseline-build.log、audit-build.log 和 audit-ctest.log 记录完整构建、TestUI、CTest 15/15 以及其中的隔离保护回归 178/178，零跳过。实机包清单见 audit-package.txt。只在本地构建，未更新正式安装或发布包。
+
+- 中文模组名的旧宽字符流在写入名称时失败，样本只写了 27 字节。改成显式 UTF-8 后完整写入 40 字节，见 unicode-red.log 和 unicode-green.log。补测中文、非 BMP 字符和非法代理项。中文来源快照读回后仍只允许重命名。
+- 备用编辑器在其他入口写入配置后能重新刷新，有本地修改时先保留并提示。启动与编辑端都拒绝校验和正确但多出空记录的配置。见 refresh-red.log、blank-red.log 和 tests/UI.cs。
+- tests/input-focus.lua 调用实际 Lua 代码，模拟慢保存、带暂存项的刷新、别名框失焦和短按 Esc。别名按保存端的 48 个 UTF-16 码元校验。24 个双码元表情通过，25 个、内部控制字符和无效 UTF-8 被拒绝，首尾全角空格会去除。见 escape-red.log、refresh-escape-red.log、blur-verified-red.log、alias-red.log 和 input-final.log。
+- Get-Keys.ps1 修复五个鼠标键名和组合键筛选。cross/cross.log 对照 95 个基础键和 8 种修饰键组合，共 760 组。C++ 解析及输出、C# 规范化与显示前键名、查询脚本一致，Lua 的虚拟键和引擎键名映射与 C++ 一致。
+
+实机证据在 LocalSessions/2026-12-16/work/evidence 下。隔离环境启用独立 UserDir 和 -NoSteam。Palbox 使用游戏内控件回调保存 K → Ctrl+Alt+Shift+鼠标侧键 1 → 禁用 → K，L 保持原绑定。分发器模拟输入下四轮通知次数为 2、2、1、2。中文搜索框、全角空格别名、取消和撤销均核对控件读数。
+
+audit1433 的严格复验未通过。focus1445 复测仍在主动转移控件焦点前就出现 capture armed=false cancelled=true。focus-retry.log 显示复测进程 32644 于 14:45:30 离开前台，14:45:59 采样时仍在后台，符合取消保护。首轮没有前台记录。两次均缺录键就绪后主动移焦的证据，不视为通过 -RequireFocus。待手动验收时让隔离游戏保持前台，等录键就绪，切出再切回，核对取消和原绑定。实体键鼠、中文输入法候选、画面及真实蓝图委托未验证。按前序范围暂跳过 AutoPick2，历史退出异常未定因。
+
+两组各 4 次启动，Verify-PalboxIsolation.ps1 -MouseChord 显式传入各自 -Proof 均通过。8 次均核对了启动桥接、快照摘要、退出码 0、唯一的 Event loop end 和无新增或变化的转储。每组 10 个包文件与本次构建一致。隔离目录已还原，546 项保护记录无差异，正式 PKM 目录 15 个文件的 SHA-256 均未变化。见 primary-verify.log、retry-verify.log、primary-strict.log、retry-strict.log 和 check.log。
+
 # 2026-12-20 · 1e7c1de 通用注册
 
 证据 LocalSessions/2026-12-20/modules0908。red.log 和 scan.txt 对照 SuperJetpack 从无方案到 modules。build.log 和 LastTest.log 记录完整构建、TestUI、CTest 15/15、178 项隔离回归和 lab_driver。新增合成测试覆盖嵌套脚本、异步、pcall、同键不同动作、外部回调、依赖漂移、重复回执以及注释与字符串。

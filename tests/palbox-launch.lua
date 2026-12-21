@@ -558,8 +558,9 @@ local function editStage()
                 if mouse then
                     click("打开终端");click("禁用此动作");click("取消")
                     assert(rightCaption(item("打开终端"))=="更改按键","cancel")
-                    click("打开终端");box("终端测试");click("暂存")
+                    click("打开终端");box("　终端测试　");click("暂存")
                     item("* 终端测试");click("撤销更改")
+                    log("palbox full-width alias trim OK")
                     assert(rightCaption(item("打开终端"))=="更改按键","undo")
                     log("palbox cancel, Chinese alias and undo OK")
                 end

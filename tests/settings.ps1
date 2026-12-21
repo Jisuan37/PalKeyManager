@@ -37,4 +37,14 @@ Add-Content $entry '-- update'
 Assert-Denied {& $cmd @argsPKM -Target F15}
 & $cmd -Root $pkg -Target INHERIT
 if(Test-Path $file){throw 'restore'}
+Copy-Item -LiteralPath "$Root\package\locales" -Destination $pkg -Recurse
+@("vk`tmask`tkind`tsource","1`t0`t1`tOne","2`t0`t1`tTwo","4`t0`t1`tThree",
+  "5`t458752`t1`tFour","6`t0`t1`tFive") | Set-Content -LiteralPath "$pkg\snapshot.tsv" -Encoding utf8
+$list="$Root\package\Get-Keys.ps1"
+$observed=@(& $list -Root $pkg)
+if(($observed.Observed -join ',') -cne 'LEFT_MOUSE_BUTTON,RIGHT_MOUSE_BUTTON,MIDDLE_MOUSE_BUTTON,CONTROL+ALT+SHIFT+XBUTTON_ONE,XBUTTON_TWO'){
+    throw "Mouse names in snapshot: $($observed.Observed -join ',')"
+}
+$filtered=@(& $list -Root $pkg -Key 'CONTROL+ALT+SHIFT+XBUTTON_ONE')
+if($filtered.Count -ne 1 -or $filtered[0].Source -cne 'Four'){throw 'mouse chord filter'}
 Write-Output 'Atomicity, revision, key validation, cancellation and restore OK'

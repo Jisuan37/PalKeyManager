@@ -998,11 +998,31 @@ local function editChanged()
     local e=ui.edit
     return e and (e.target~=e.row.target or e.alias~=e.row.alias)
 end
+local function cleanAlias(s)
+    -- Match the helper's Trim, control checks and 48 UTF-16 code unit limit.
+    if not utf8.len(s) then return end
+    local first,last
+    for pos,c in utf8.codes(s) do
+        if not (c==32 or (c>=9 and c<=13) or c==0x85 or c==0xA0 or c==0x1680 or
+            (c>=0x2000 and c<=0x200A) or c==0x2028 or c==0x2029 or c==0x202F or c==0x205F or c==0x3000) then
+            first=first or pos
+            last=pos
+        end
+    end
+    if not first then return "" end
+    local alias=s:sub(first,utf8.offset(s,2,last)-1)
+    local units=0
+    for _,c in utf8.codes(alias) do
+        units=units+(c>0xffff and 2 or 1)
+        if units>48 or c<32 or (c>=127 and c<=159) then return end
+    end
+    return alias
+end
 stage=function(exitAfterSave)
     local e=ui.edit
     local r=e.row
-    local alias=e.alias:match("^%s*(.-)%s*$")
-    if alias:find("%c") or not utf8.len(alias) or utf8.len(alias)>48 then
+    local alias=cleanAlias(e.alias)
+    if not alias then
         ui.notice="invalidAlias";redraw();return
     end
     r.target=e.target==r[7] and "=" or e.target
@@ -1157,8 +1177,11 @@ local function focused(w)
     return ok(w) and (w:HasUserFocus(ui.pc) or w:HasUserFocusedDescendants(ui.pc))
 end
 local function guardEscape()
+    if focused(ui.field) then PKM_Escape("reset");return end
+    -- Moving focus out of the alias field need not click a manager button.
+    if ui.edit and ui.field then remember() end
     local needed=ui.question or ui.busy=="saving" or ui.capture or ui.pick or editChanged() or changes()>0
-    PKM_Escape(needed and not focused(ui.field) and "arm" or "reset")
+    PKM_Escape(needed and "arm" or "reset")
 end
 redraw=function(focus)
     if ui.question then
@@ -1304,6 +1327,10 @@ local function update()
         redraw("search")
     end
     if ui.busy then
+        -- Renew the filter while saving or refreshing staged edits.
+        -- An Escape pressed here must not act on the next page.
+        PKM_Escape("poll")
+        guardEscape()
         local result=poll()
         if not result then return end
         if ui.busy=="drain" then

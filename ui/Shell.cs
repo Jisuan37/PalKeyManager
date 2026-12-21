@@ -122,11 +122,11 @@ internal sealed partial class Shell {
         int index=Combo("Filter").SelectedIndex;
         string filter=index>=0 && index<filters.Count?filters[index]:"";
         var model=new Catalog(root,local,lang);
-        if(preserve && Data!=null) {
-            if(model.Config.Checksum!=Data.Config.Checksum){Error(T("文件已变化，请先刷新。","File changed. Refresh first."));return;}
+        if(preserve && Data!=null && Dirty) {
+            if(model.Config.Checksum!=Data.Config.Checksum){Error(T("配置已变化，未应用的修改已保留。请撤销更改后刷新。","Configuration changed. Edits retained. Undo changes before refreshing."));return;}
             foreach(var row in Data.Rows.Where(r=>r.Changed)) {
-            var match=model.Rows.FirstOrDefault(x=>x.Identity==row.Identity && x.Original==row.Original && x.Hash==row.Hash);
-                if(match==null){Error(T("原绑定已变化，请先刷新。","Baseline changed. Refresh first."));return;}
+                var match=model.Rows.FirstOrDefault(x=>x.Identity==row.Identity && x.Original==row.Original && x.Hash==row.Hash);
+                if(match==null){Error(T("原绑定已变化，未应用的修改已保留。请撤销更改后刷新。","Baseline changed. Edits retained. Undo changes before refreshing."));return;}
                 match.Target=row.Target;match.Alias=row.Alias;
             }
         }

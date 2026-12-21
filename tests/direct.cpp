@@ -35,11 +35,16 @@ int main(int argc,char** argv) try {
         return 0;
     }
     check(argc==2,"fixture path");
+    check(utf8(L"").empty() && utf8(L"Mod-\u4e2d\U0001F600")=="Mod-\xE4\xB8\xAD\xF0\x9F\x98\x80","UTF-8 source");
+    bool invalidName=false;
+    try {utf8(std::wstring(1,wchar_t(0xD800)));} catch(const std::runtime_error&) {invalidName=true;}
+    check(invalidName,"invalid UTF-16 must not alias another source");
     const fs::path root=fs::path(argv[1])/"PalKeyManager";
     const std::string fingerprint(64,'A');
     auto parse=[](const std::string& body){return parseConfig(digest(body)+"\n"+body);};
     auto first="PKM2\nExample "+fingerprint+" Valid F8 CONTROL+ALT+SHIFT+F14 E4B8AD\n";
     check(parse(first).changes.size()==1,"valid alias/chord");
+    check(parse(first+"\n").checksum=="invalid","empty trailing row");
     check(parse("PKM1\nExample\n"+fingerprint+"\nValid F8 OFF\n").changes.size()==1,"legacy");
     for(auto bad:{"B F8 UNKNOWN -","B F8 SHIFT+ALT+F9 -","B F8 F25 -","B F8 F9 FF",
                   "B F8 F9 00","B F8 F9 C280","B F8 F9 C0AF","B F8 F9  -","B F8 F9 - ",

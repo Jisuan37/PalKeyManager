@@ -143,7 +143,8 @@ internal sealed class Settings {
     void Parse(byte[] input) {
         string text=Utf8.GetString(input);
         if(text.Length<70 || text[64]!='\n' || !text.EndsWith("\n",StringComparison.Ordinal)) throw new InvalidDataException();
-        string[] lines=text.Substring(65).TrimEnd('\n').Split('\n');
+        // Consume exactly the final LF. Any additional blank line is a bad record at startup.
+        string[] lines=text.Substring(65,text.Length-66).Split('\n');
         Checksum=Digest(input.Skip(65).ToArray());
         if(Checksum!=text.Substring(0,64)) throw new InvalidDataException();
         bool legacy=lines[0]=="PKM1";

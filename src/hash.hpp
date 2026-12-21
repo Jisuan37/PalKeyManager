@@ -2,13 +2,28 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <array>
+#include <climits>
 #include <cwchar>
 #include <string.h>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 namespace fs = std::filesystem;
 namespace {
+// The catalog reads UTF-8 and hashes the exact TSV bytes. A wide file stream
+// can fail on a single non-ASCII mod name in the default C locale.
+std::string utf8(std::wstring_view text) {
+    if(text.empty())return {};
+    if(text.size()>INT_MAX/3)throw std::length_error("text too long");
+    std::string bytes(text.size()*3,'\0');
+    int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),static_cast<int>(text.size()),
+                              bytes.data(),static_cast<int>(bytes.size()),nullptr,nullptr);
+    if(!n)throw std::runtime_error("invalid UTF-16");
+    bytes.resize(n);
+    return bytes;
+}
 fs::path module_path(HMODULE handle) {
     std::wstring buf(32768, 0);
     DWORD n=GetModuleFileNameW(handle,buf.data(),static_cast<DWORD>(buf.size()));

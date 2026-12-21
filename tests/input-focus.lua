@@ -7,8 +7,9 @@ local function section(a,b)
     local first=assert(source:find(a,1,true))
     return source:sub(first,assert(source:find(b,first,true))-1)
 end
-local queued=false
+local queued,guard=false,nil
 function PKM_Escape(op)
+    if op~="poll" then guard=op end
     if op=="poll" and queued then queued=false;return 1 end
     return 0
 end
@@ -66,11 +67,23 @@ ui.ticks=0;focused=false;escape=false;queued=true
 local prior=cancelled
 update()
 assert(cancelled==prior+1 and not queued,"short Escape lost between ticks")
+-- Simulate a save that lasts longer than the window-message filter's lease.
+function poll()return nil end
+ui.busy="saving";guard=nil;queued=true
+update()
+assert(guard=="arm" and not queued,"save in progress lost Escape guard or leaked a queued press")
+function changes()return 1 end
+ui.busy="busy";guard=nil;queued=true
+update()
+assert(guard=="arm" and not queued,"refresh left staged edits unprotected")
+ui.busy=nil
 -- Exercise the same confirmation and save callback as Apply.
-local leave=assert(load(section("local function dirty(","local function clashes()")..
+local leave,guardEdit=assert(load(section("local function dirty(","local function clashes()")..
+    section("local function remember()","local function fire(")..
     section("local function apply(","local function groupPage()")..
     section("local function editChanged()","local function editPage()")..
-    section("ask=function(id,fn)","local function confirm()").."return back"))()
+    section("local function focused(","redraw=function(focus)")..
+    section("ask=function(id,fn)","local function confirm()").."return back,guardEscape"))()
 local closed,saves=0,0
 function close()closed=closed+1 end
 function query(save,exit)assert(save and exit);saves=saves+1 end
@@ -99,3 +112,22 @@ assert(not ui.question and row.target=="F8" and saves==1)
 ui.edit={row=row,target="F7",alias=""}
 leave()
 assert(row.target=="F8" and not ui.question,"Cancel must discard detail edits")
+row.target="="
+ui.edit={row=row,target="=",alias=""}
+widget.GetText=function()return {ToString=function()return "新名称" end} end
+ui.field=widget;focused=true
+guardEdit()
+assert(guard=="reset","text editor must keep Escape")
+focused=false;guardEdit()
+assert(guard=="arm","alias-only edit left unprotected after focus moved")
+leave(true)
+assert(ui.question and row.alias=="新名称","Escape lost alias")
+leave(true)
+for _,invalid in ipairs({string.rep("😀",25),"A\u{0080}B","\xff"}) do
+    ui.edit={row=row,target="=",alias=invalid}
+    leave(true)
+    assert(ui.edit and ui.notice=="invalidAlias" and row.alias=="新名称","invalid alias staged")
+end
+ui.edit={row=row,target="=",alias="　"..string.rep("😀",24).."　"}
+leave(true)
+assert(ui.question and row.alias==string.rep("😀",24),"UTF-16 boundary or full-width spaces")

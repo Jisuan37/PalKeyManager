@@ -181,7 +181,7 @@ std::string siteSettings(const fs::path& mods,const fs::path& scripts,
         if(bytes>2097152)return {};
         auto hash=sha256(path);
         if(hash.empty())return {};
-        files.emplace(std::string(name.begin(),name.end()),hash);
+        files.emplace(utf8(name),hash);
     }
     std::string data;
     for(const auto& [name,hash]:files){

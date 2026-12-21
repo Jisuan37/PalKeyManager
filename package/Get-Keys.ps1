@@ -6,6 +6,7 @@ $modRoot=Split-Path $Root
 $snapshot="$Root\snapshot.tsv"
 if(!(Test-Path -LiteralPath $snapshot)){Write-Warning $words.unknown;return}
 $vk=@{8='BACKSPACE';9='TAB';13='RETURN';27='ESCAPE';32='SPACE';33='PAGE_UP';34='PAGE_DOWN';35='END';36='HOME';37='LEFT_ARROW';38='UP_ARROW';39='RIGHT_ARROW';40='DOWN_ARROW';45='INS';46='DEL'}
+$vk+=@{1='LEFT_MOUSE_BUTTON';2='RIGHT_MOUSE_BUTTON';4='MIDDLE_MOUSE_BUTTON';5='XBUTTON_ONE';6='XBUTTON_TWO'}
 $vk+=@{106='MULTIPLY';107='ADD';109='SUBTRACT';110='DECIMAL';111='DIVIDE'}
 function Get-Name([int]$code,[int]$mask) {
     $parts=@()

@@ -116,8 +116,9 @@ class Manager final: public CppUserModBase {
     static long long now() {return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();}
     bool log(std::wstring_view text) {
         std::lock_guard guard(io);
-        std::wofstream out(root/"session.log",std::ios::app);
-        out<<now()<<' '<<text<<'\n';
+        auto line=utf8(text);
+        std::ofstream out(root/"session.log",std::ios::app);
+        out<<now()<<' '<<line<<'\n';
         out.close();
         return bool(out);
     }
@@ -191,11 +192,11 @@ class Manager final: public CppUserModBase {
         });
         auto us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
         // Keep the hashed TSV byte-identical when retained as LF text in Git.
-        std::wofstream snap(root/"snapshot.tmp",std::ios::binary);
-        snap<<L"vk\tmask\tkind\tsource\n";
+        std::ofstream snap(root/"snapshot.tmp",std::ios::binary);
+        snap<<"vk\tmask\tkind\tsource\n";
         for (size_t i=0;i<n;++i) {
             auto& r=rows[i];
-            snap<<r.key<<'\t'<<r.mods<<'\t'<<r.kind<<'\t'<<r.source.data()<<'\n';
+            snap<<r.key<<'\t'<<r.mods<<'\t'<<r.kind<<'\t'<<utf8(r.source.data())<<'\n';
         }
         snap.close();
         if(!snap || n==rows.size()) return false;
@@ -290,7 +291,7 @@ public:
         preference=language::load(root);
         ModName=L"PalKeyManager"; ModVersion=L"0.5.2"; ModAuthors=L"PalKeyManager";
         ModDescription=L"Local startup key overrides";
-        std::wofstream(root/"session.log")<<L"PalKeyManager 0.5.2\n";
+        std::ofstream(root/"session.log")<<"PalKeyManager 0.5.2\n";
         config=loadConfig(root);
         log(L"config "+std::wstring(config.checksum.begin(),config.checksum.end()));
         register_on_lua_start(&start);

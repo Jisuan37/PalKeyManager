@@ -612,6 +612,23 @@ internal static class Tests {
             File.WriteAllText(source,"-- fixture only");
             File.SetLastWriteTimeUtc(snap,stamp);
             NativeRequests(root,dir);
+            // The in-game page can save while the fallback editor is still open.
+            ui.Edit(ui.Data.Rows[0],null);
+            ui.Control<TextBox>("Alias").Text="未应用";
+            Click(ui,"Confirm");
+            Click(ui,"Refresh");
+            Assert(ui.Control<Grid>("Question").Visibility==Visibility.Visible &&
+                ui.Data.Rows[0].Alias=="未应用","refresh must protect pending edits");
+            Click(ui,"PromptBack");
+            Click(ui,"Cancel");
+            Click(ui,"Refresh");
+            Assert(ui.Control<Grid>("Question").Visibility==Visibility.Collapsed &&
+                ui.Data.Config.Checksum==new Settings(root).Checksum,"refresh after discarding stale edits");
+            WriteTest(snap,rows.Replace("Example","测试模组"));
+            WriteTest(Path.Combine(root,"session.log"),"1 snapshot rows=3 sha256="+Settings.Fingerprint(snap));
+            var unicode=new Catalog(root,dir,"zh-Hans");
+            Assert(unicode.OnlineSnapshot && unicode.Rows.Count(r=>r.Source=="测试模组" && r.Unknown && !r.Editable)==3,
+                "UTF-8 snapshot must retain read-only source names");
             Console.WriteLine("Unknown labels OK");
         } finally {Directory.Delete(dir,true);}
     }
@@ -665,6 +682,9 @@ internal static class Tests {
             Assert(new Settings(test).Values.Count==0,"restore");
             File.AppendAllText(file,"bad");
             Assert(new Settings(test).Invalid,"corrupt");
+            string blank="PKM2\n"+sample.Encode()+"\n\n";
+            WriteTest(file,Settings.Digest(Settings.Utf8.GetBytes(blank))+"\n"+blank);
+            Assert(new Settings(test).Invalid,"blank record rejected by startup reader");
             File.Delete(file);Directory.Delete(test);
             string root=args[0],local=args.Length>1?args[1]:"";
             foreach(var lang in new[]{"zh-Hans","en"}){
